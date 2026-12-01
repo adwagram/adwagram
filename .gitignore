@@ -4,4 +4,4 @@ po/locale/
 .env
 .env.local
 roadmap_e_prompt_adwagram.md
-.continuerules
+.continue/
