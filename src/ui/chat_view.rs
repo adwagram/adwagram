@@ -4,7 +4,8 @@ use std::rc::Rc;
 
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Label, ListBox, ListBoxRow, Orientation, PolicyType, ScrolledWindow,
+    Align, Box as GtkBox, Label, ListBox, ListBoxRow, Orientation, Picture, PolicyType,
+    ScrolledWindow,
 };
 use libadwaita::glib;
 
@@ -17,6 +18,10 @@ type LoadOlderHandler = Rc<dyn Fn()>;
 struct MessageRow {
     widget: ListBoxRow,
     text: Label,
+    photo_container: GtkBox,
+    photo: Picture,
+    photo_placeholder: Label,
+    photo_path: Rc<RefCell<Option<String>>>,
     edited: Label,
     status: Option<Label>,
 }
@@ -166,7 +171,8 @@ impl ChatView {
         let was_at_bottom = previous_bottom - previous_value <= 32.0;
         self.suppress_scroll_handler
             .set(self.suppress_scroll_handler.get().saturating_add(1));
-        row.text.set_text(&message.text);
+        set_message_text(&row.text, message);
+        update_photo_display(&row, message);
         row.edited.set_visible(message.is_edited);
         if let Some(status) = &row.status {
             status.set_text(&status_text(message.status));
@@ -257,13 +263,39 @@ fn build_message_bubble(message: &MessageItem) -> MessageRow {
         bubble.append(&sender);
     }
 
-    let text = Label::new(Some(&message.text));
+    let text = Label::new(None);
     text.set_xalign(0.0);
     text.set_wrap(true);
     text.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
     text.set_max_width_chars(60);
     text.set_selectable(true);
+    set_message_text(&text, message);
+
+    let photo_container = GtkBox::new(Orientation::Vertical, 4);
+    photo_container.set_halign(Align::Start);
+    let photo = Picture::new();
+    photo.set_can_shrink(true);
+    photo.set_content_fit(gtk4::ContentFit::Contain);
+    photo.add_css_class("message-photo");
+    let photo_placeholder = Label::new(Some(&gettext("Loading photo...")));
+    photo_placeholder.add_css_class("dim-label");
+    photo_placeholder.add_css_class("caption");
+    photo_container.append(&photo);
+    photo_container.append(&photo_placeholder);
+    bubble.append(&photo_container);
     bubble.append(&text);
+    let photo_path = Rc::new(RefCell::new(None));
+    let row = MessageRow {
+        widget: row,
+        text,
+        photo_container,
+        photo,
+        photo_placeholder,
+        photo_path,
+        edited: Label::new(None),
+        status: None,
+    };
+    update_photo_display(&row, message);
 
     let metadata = GtkBox::new(Orientation::Horizontal, 6);
     metadata.set_halign(Align::End);
@@ -296,12 +328,66 @@ fn build_message_bubble(message: &MessageItem) -> MessageRow {
         alignment.append(&spacer);
     }
 
-    row.set_child(Some(&alignment));
-    MessageRow {
-        widget: row,
-        text,
-        edited,
-        status,
+    row.widget.set_child(Some(&alignment));
+    let mut row = row;
+    row.edited = edited;
+    row.status = status;
+    row
+}
+
+fn set_message_text(label: &Label, message: &MessageItem) {
+    if message.photo.is_some() {
+        label.set_text(message.caption.as_deref().unwrap_or_default());
+        label.set_visible(message.caption.is_some());
+    } else {
+        label.set_text(&message.text);
+        label.set_visible(true);
+    }
+}
+
+fn update_photo_display(row: &MessageRow, message: &MessageItem) {
+    let Some(photo) = message.photo.as_ref() else {
+        row.photo_container.set_visible(false);
+        row.photo.set_paintable(None::<&gtk4::gdk::Paintable>);
+        *row.photo_path.borrow_mut() = None;
+        return;
+    };
+    row.photo_container.set_visible(true);
+
+    let width = photo.width.max(1) as f64;
+    let height = photo.height.max(1) as f64;
+    let scale = 1.0_f64.min(340.0 / width).min(360.0 / height);
+    row.photo.set_size_request(
+        (width * scale).round() as i32,
+        (height * scale).round() as i32,
+    );
+
+    let Some(path) = photo.local_path.as_deref() else {
+        row.photo.set_visible(false);
+        row.photo_placeholder.set_text(&gettext("Loading photo..."));
+        row.photo_placeholder.set_visible(true);
+        *row.photo_path.borrow_mut() = None;
+        return;
+    };
+    if row.photo_path.borrow().as_deref() == Some(path) {
+        return;
+    }
+
+    match gtk4::gdk::Texture::from_filename(path) {
+        Ok(texture) => {
+            row.photo.set_paintable(Some(&texture));
+            row.photo.set_visible(true);
+            row.photo_placeholder.set_visible(false);
+            *row.photo_path.borrow_mut() = Some(path.to_owned());
+        }
+        Err(_) => {
+            row.photo.set_visible(false);
+            row.photo_placeholder
+                .set_text(&gettext("Could not load photo"));
+            row.photo_placeholder.set_visible(true);
+            *row.photo_path.borrow_mut() = Some(path.to_owned());
+            eprintln!("Could not decode a downloaded Telegram photo");
+        }
     }
 }
 

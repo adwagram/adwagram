@@ -5,6 +5,15 @@ use serde_json::Value;
 
 use crate::i18n::gettext;
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PhotoMedia {
+    pub file_id: i64,
+    pub width: i32,
+    pub height: i32,
+    pub local_path: Option<String>,
+    pub is_downloading_completed: bool,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MessageStatus {
     Sending,
@@ -21,6 +30,8 @@ pub struct MessageItem {
     pub sender_user_id: Option<i64>,
     pub is_outgoing: bool,
     pub text: String,
+    pub caption: Option<String>,
+    pub photo: Option<PhotoMedia>,
     pub is_edited: bool,
     pub timestamp: i32,
     pub status: MessageStatus,
@@ -65,6 +76,14 @@ impl MessageItem {
             Some("messageSendingStateFailed") => MessageStatus::Failed,
             _ => MessageStatus::Sent,
         };
+        let content = message.get("content");
+        let photo = content.and_then(parse_photo);
+        let caption = content.and_then(photo_caption);
+        let text = if photo.is_some() {
+            caption.clone().unwrap_or_else(|| message_text(content))
+        } else {
+            message_text(content)
+        };
 
         Some(Self {
             id,
@@ -72,7 +91,9 @@ impl MessageItem {
             sender_name,
             sender_user_id,
             is_outgoing,
-            text: message_text(message.get("content")),
+            text,
+            caption,
+            photo,
             is_edited: message
                 .get("edit_date")
                 .and_then(Value::as_i64)
@@ -128,9 +149,34 @@ impl MessageStore {
         content: &Value,
     ) -> Option<MessageItem> {
         let message = self.messages.get_mut(&(chat_id, message_id))?;
-        message.text = message_text(Some(content));
+        message.caption = photo_caption(content);
+        message.photo = parse_photo(content);
+        message.text = if message.photo.is_some() {
+            message
+                .caption
+                .clone()
+                .unwrap_or_else(|| message_text(Some(content)))
+        } else {
+            message_text(Some(content))
+        };
         message.is_edited = true;
         Some(message.clone())
+    }
+
+    pub fn update_photo_file(&mut self, file_id: i64, path: &str) -> Vec<MessageItem> {
+        let mut updated = Vec::new();
+        for message in self.messages.values_mut() {
+            if let Some(photo) = message
+                .photo
+                .as_mut()
+                .filter(|photo| photo.file_id == file_id)
+            {
+                photo.local_path = Some(path.to_owned());
+                photo.is_downloading_completed = true;
+                updated.push(message.clone());
+            }
+        }
+        updated
     }
 
     pub fn mark_read_through(
@@ -207,6 +253,63 @@ fn message_text(content: Option<&Value>) -> String {
         Some("messageVoiceNote") => gettext("Voice message"),
         _ => gettext("Unsupported message"),
     }
+}
+
+fn photo_caption(content: &Value) -> Option<String> {
+    (content.get("@type").and_then(Value::as_str) == Some("messagePhoto"))
+        .then(|| content.pointer("/caption/text").and_then(Value::as_str))
+        .flatten()
+        .map(str::trim)
+        .filter(|caption| !caption.is_empty())
+        .map(str::to_owned)
+}
+
+fn parse_photo(content: &Value) -> Option<PhotoMedia> {
+    if content.get("@type").and_then(Value::as_str) != Some("messagePhoto") {
+        return None;
+    }
+    let sizes = content.pointer("/photo/sizes")?.as_array()?;
+    let candidates: Vec<_> = sizes
+        .iter()
+        .filter_map(|size| {
+            let file = size.get("photo")?;
+            let local = file.get("local");
+            let completed = local
+                .and_then(|local| local.get("is_downloading_completed"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let path = local
+                .and_then(|local| local.get("path"))
+                .and_then(Value::as_str)
+                .filter(|path| !path.trim().is_empty())
+                .map(str::to_owned);
+            Some(PhotoMedia {
+                file_id: file.get("id").and_then(Value::as_i64)?,
+                width: size
+                    .get("width")
+                    .and_then(Value::as_i64)
+                    .and_then(|width| i32::try_from(width).ok())
+                    .unwrap_or_default(),
+                height: size
+                    .get("height")
+                    .and_then(Value::as_i64)
+                    .and_then(|height| i32::try_from(height).ok())
+                    .unwrap_or_default(),
+                local_path: (completed).then_some(path).flatten(),
+                is_downloading_completed: completed,
+            })
+        })
+        .collect();
+    candidates
+        .iter()
+        .filter(|photo| photo.width.max(photo.height) >= 640)
+        .min_by_key(|photo| photo.width.max(photo.height))
+        .or_else(|| {
+            candidates
+                .iter()
+                .max_by_key(|photo| photo.width.max(photo.height))
+        })
+        .cloned()
 }
 
 #[cfg(test)]
@@ -367,5 +470,96 @@ mod tests {
         )
         .expect("message should parse");
         assert_eq!(message.text, "Sticker");
+    }
+
+    #[test]
+    fn parses_photo_caption_and_selects_a_display_sized_file() {
+        let message = MessageItem::from_tdlib(
+            &json!({
+                "id": 18,
+                "chat_id": 5,
+                "date": 0,
+                "content": {
+                    "@type": "messagePhoto",
+                    "photo": {
+                        "sizes": [
+                            {
+                                "width": 100,
+                                "height": 100,
+                                "photo": {
+                                    "id": 1,
+                                    "local": {"path": "", "is_downloading_completed": false}
+                                }
+                            },
+                            {
+                                "width": 800,
+                                "height": 600,
+                                "photo": {
+                                    "id": 8,
+                                    "local": {"path": "", "is_downloading_completed": false}
+                                }
+                            },
+                            {
+                                "width": 1600,
+                                "height": 1200,
+                                "photo": {
+                                    "id": 16,
+                                    "local": {"path": "", "is_downloading_completed": false}
+                                }
+                            }
+                        ]
+                    },
+                    "caption": {"text": "  A caption  "}
+                }
+            }),
+            None,
+            "Contact",
+        )
+        .expect("photo message should parse");
+
+        assert_eq!(message.text, "A caption");
+        assert_eq!(message.caption.as_deref(), Some("A caption"));
+        let photo = message.photo.expect("photo content should be extracted");
+        assert_eq!(photo.file_id, 8);
+        assert_eq!((photo.width, photo.height), (800, 600));
+        assert!(!photo.is_downloading_completed);
+        assert_eq!(photo.local_path, None);
+    }
+
+    #[test]
+    fn associates_download_completion_with_messages_by_file_id() {
+        let mut message = MessageItem::from_tdlib(
+            &json!({
+                "id": 18,
+                "chat_id": 5,
+                "date": 0,
+                "content": {
+                    "@type": "messagePhoto",
+                    "photo": {
+                        "sizes": [{
+                            "width": 800,
+                            "height": 600,
+                            "photo": {
+                                "id": 8,
+                                "local": {"path": "", "is_downloading_completed": false}
+                            }
+                        }]
+                    },
+                    "caption": {"text": ""}
+                }
+            }),
+            None,
+            "Contact",
+        )
+        .expect("photo message should parse");
+        let mut store = MessageStore::default();
+        store.upsert(message.clone());
+
+        let updated = store.update_photo_file(8, "/tmp/photo.jpg");
+        assert_eq!(updated.len(), 1);
+        message.photo.as_mut().unwrap().local_path = Some("/tmp/photo.jpg".to_owned());
+        message.photo.as_mut().unwrap().is_downloading_completed = true;
+        assert_eq!(updated[0].photo, message.photo);
+        assert!(store.update_photo_file(9, "/tmp/other.jpg").is_empty());
     }
 }

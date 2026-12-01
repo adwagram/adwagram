@@ -236,6 +236,14 @@ msgstr ""
 msgid "Photo"
 msgstr ""
 
+#: src/ui/chat_view.rs
+msgid "Loading photo..."
+msgstr ""
+
+#: src/ui/chat_view.rs
+msgid "Could not load photo"
+msgstr ""
+
 #: src/telegram/models.rs:494 src/telegram/messages.rs:202
 msgid "Poll"
 msgstr ""

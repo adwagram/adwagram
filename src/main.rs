@@ -30,6 +30,8 @@ struct AccountSession {
     chat_store: ChatStore,
     open_chat_id: Option<i64>,
     message_store: MessageStore,
+    downloaded_photo_paths: HashMap<i64, String>,
+    requested_photo_file_ids: HashSet<i64>,
     user_names: HashMap<i64, String>,
     requested_user_ids: HashSet<i64>,
     requested_chat_ids: HashSet<i64>,
@@ -324,6 +326,8 @@ fn start_account(state: &Rc<ApplicationState>, account_id: String, show_wizard: 
             chat_store: ChatStore::default(),
             open_chat_id: None,
             message_store: MessageStore::default(),
+            downloaded_photo_paths: HashMap::new(),
+            requested_photo_file_ids: HashSet::new(),
             user_names: HashMap::new(),
             requested_user_ids: HashSet::new(),
             requested_chat_ids: HashSet::new(),
@@ -646,6 +650,12 @@ fn process_update(state: &Rc<ApplicationState>, account_id: &str, update: Value)
                     .and_then(|id| id.parse::<i64>().ok())
                 {
                     session.requested_chat_ids.remove(&chat_id);
+                }
+                if let Some(file_id) = request
+                    .strip_prefix("adwagram-photo-file:")
+                    .and_then(|id| id.parse::<i64>().ok())
+                {
+                    session.requested_photo_file_ids.remove(&file_id);
                 }
             }
         }
@@ -1256,6 +1266,19 @@ fn process_message_update(state: &Rc<ApplicationState>, account_id: &str, update
         Some("updateMessageSendFailed") => process_message_send_failed(state, account_id, update),
         Some("updateDeleteMessages") => process_deleted_messages(state, account_id, update),
         Some("updateMessageContent") => process_message_content_update(state, account_id, update),
+        Some("updateFile") => {
+            if let Some(file) = update.get("file") {
+                process_photo_file(state, account_id, file);
+            }
+        }
+        Some("file")
+            if update
+                .get("@extra")
+                .and_then(Value::as_str)
+                .is_some_and(|extra| extra.starts_with("adwagram-photo-file:")) =>
+        {
+            process_photo_file(state, account_id, update);
+        }
         _ => {}
     }
 }
@@ -1302,6 +1325,7 @@ fn process_user_response(state: &Rc<ApplicationState>, account_id: &str, update:
     if let Some(chat_id) = chat_id {
         if state.active_account_id.borrow().as_str() == account_id {
             state.main_view.set_messages(chat_id, &messages);
+            request_photo_downloads(state, account_id, &messages);
         }
     }
 }
@@ -1319,9 +1343,22 @@ fn process_message_content_update(state: &Rc<ApplicationState>, account_id: &str
         let Some(session) = sessions.get_mut(account_id) else {
             return;
         };
-        let message = session
+        let mut message = session
             .message_store
             .update_content(chat_id, message_id, content);
+        if let Some(file_id) = message
+            .as_ref()
+            .and_then(|message| message.photo.as_ref())
+            .map(|photo| photo.file_id)
+        {
+            if let Some(path) = session.downloaded_photo_paths.get(&file_id) {
+                message = session
+                    .message_store
+                    .update_photo_file(file_id, path)
+                    .into_iter()
+                    .find(|message| message.chat_id == chat_id && message.id == message_id);
+            }
+        }
         let preview_updated = session
             .chat_store
             .update_last_message_content(chat_id, message_id, content);
@@ -1338,6 +1375,7 @@ fn process_message_content_update(state: &Rc<ApplicationState>, account_id: &str
     if is_open_chat {
         if let Some(message) = message.as_ref() {
             state.main_view.update_message(message);
+            request_photo_downloads(state, account_id, std::slice::from_ref(message));
         }
     }
     if let Some(chats) = updated_chats {
@@ -1447,6 +1485,7 @@ fn process_history_response(state: &Rc<ApplicationState>, account_id: &str, upda
         state
             .main_view
             .set_history_messages(chat_id, &messages, prepend);
+        request_photo_downloads(state, account_id, &messages);
     }
     mark_messages_viewed(state, account_id, chat_id, message_ids);
     if retry_initial {
@@ -1543,6 +1582,7 @@ fn process_new_message(state: &Rc<ApplicationState>, account_id: &str, update: &
     }
     if state.active_account_id.borrow().as_str() == account_id {
         state.main_view.set_messages(chat_id, &result.2);
+        request_photo_downloads(state, account_id, &result.2);
     }
     mark_messages_viewed(state, account_id, chat_id, vec![result.0]);
 }
@@ -1576,6 +1616,7 @@ fn process_message_send_succeeded(state: &Rc<ApplicationState>, account_id: &str
     }
     if state.active_account_id.borrow().as_str() == account_id {
         state.main_view.set_messages(chat_id, &messages);
+        request_photo_downloads(state, account_id, &messages);
     }
 }
 
@@ -1611,6 +1652,7 @@ fn process_message_send_failed(state: &Rc<ApplicationState>, account_id: &str, u
     };
     if state.active_account_id.borrow().as_str() == account_id {
         state.main_view.set_messages(chat_id, &messages);
+        request_photo_downloads(state, account_id, &messages);
     }
 }
 
@@ -1723,10 +1765,93 @@ fn prepare_message(
     {
         message.status = MessageStatus::Read;
     }
+    if let Some(photo) = message.photo.as_mut() {
+        if let Some(path) = session.downloaded_photo_paths.get(&photo.file_id) {
+            photo.local_path = Some(path.clone());
+            photo.is_downloading_completed = true;
+        }
+    }
     let requested_user = message.sender_user_id.filter(|user_id| {
         !session.user_names.contains_key(user_id) && session.requested_user_ids.insert(*user_id)
     });
     Some((message, requested_user))
+}
+
+fn request_photo_downloads(
+    state: &Rc<ApplicationState>,
+    account_id: &str,
+    messages: &[MessageItem],
+) {
+    let (client, file_ids) = {
+        let mut sessions = state.sessions.borrow_mut();
+        let Some(session) = sessions.get_mut(account_id) else {
+            return;
+        };
+        let Some(client) = session.client.clone() else {
+            return;
+        };
+        let file_ids = messages
+            .iter()
+            .filter_map(|message| message.photo.as_ref())
+            .filter(|photo| !photo.is_downloading_completed)
+            .map(|photo| photo.file_id)
+            .filter(|file_id| session.requested_photo_file_ids.insert(*file_id))
+            .collect::<Vec<_>>();
+        (client, file_ids)
+    };
+
+    for file_id in file_ids {
+        if let Err(error) = client.send(json!({
+            "@type": "downloadFile",
+            "@extra": format!("adwagram-photo-file:{file_id}"),
+            "file_id": file_id,
+            "priority": 16,
+            "offset": 0,
+            "limit": 0,
+            "synchronous": false
+        })) {
+            if let Some(session) = state.sessions.borrow_mut().get_mut(account_id) {
+                session.requested_photo_file_ids.remove(&file_id);
+            }
+            eprintln!("Impossibile scaricare una foto da Telegram: {error}");
+        }
+    }
+}
+
+fn process_photo_file(state: &Rc<ApplicationState>, account_id: &str, file: &Value) {
+    let (Some(file_id), Some(path)) = (
+        file.get("id").and_then(Value::as_i64),
+        file.pointer("/local/path")
+            .and_then(Value::as_str)
+            .filter(|path| !path.trim().is_empty()),
+    ) else {
+        return;
+    };
+    if !file
+        .pointer("/local/is_downloading_completed")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        return;
+    }
+
+    let updated_messages = {
+        let mut sessions = state.sessions.borrow_mut();
+        let Some(session) = sessions.get_mut(account_id) else {
+            return;
+        };
+        session
+            .downloaded_photo_paths
+            .insert(file_id, path.to_owned());
+        session.requested_photo_file_ids.remove(&file_id);
+        session.message_store.update_photo_file(file_id, path)
+    };
+
+    if state.active_account_id.borrow().as_str() == account_id {
+        for message in &updated_messages {
+            state.main_view.update_message(message);
+        }
+    }
 }
 
 fn request_sender_users(state: &Rc<ApplicationState>, account_id: &str, user_ids: Vec<i64>) {
