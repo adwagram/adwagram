@@ -176,6 +176,10 @@ impl MessageItem {
                 self.text = caption.unwrap_or_else(|| gettext("Video"));
                 self.video = parse_video_content(content);
             }
+            "messageAnimatedEmoji" => {
+                self.text = extract_animated_emoji(content)
+                    .unwrap_or_else(|| gettext("Emoji"));
+            }
             other if other.starts_with("messageChat") => {
                 let mut ids = Vec::new();
                 if let Some(uid) = content.get("user_id").and_then(Value::as_i64) {
@@ -203,6 +207,16 @@ fn extract_caption(content: &Value) -> Option<String> {
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+fn extract_animated_emoji(content: &Value) -> Option<String> {
+    content
+        .get("emoji")
+        .or_else(|| content.pointer("/animated_emoji/sticker/emoji"))
+        .or_else(|| content.pointer("/sticker/emoji"))
+        .and_then(Value::as_str)
+        .filter(|emoji| !emoji.trim().is_empty())
         .map(str::to_owned)
 }
 
@@ -707,5 +721,75 @@ mod tests {
             video.local_path.as_deref(),
             Some("/tmp/clip_4201.mp4.part")
         );
+    }
+
+    #[test]
+    fn parses_animated_emoji_message_from_emoji_or_sticker_fields() {
+        let with_top_level_emoji = json!({
+            "id": 5001,
+            "chat_id": 42,
+            "is_outgoing": true,
+            "date": 1_700_000_000,
+            "content": {
+                "@type": "messageAnimatedEmoji",
+                "emoji": "🔥",
+                "animated_emoji": {
+                    "@type": "animatedEmoji",
+                    "sticker": null
+                }
+            }
+        });
+        let parsed = MessageItem::from_tdlib_with_user_names(
+            &with_top_level_emoji,
+            Some("Me"),
+            "Fallback",
+            &HashMap::new(),
+        )
+        .expect("messageAnimatedEmoji should parse");
+        assert_eq!(parsed.text, "🔥");
+        assert!(!parsed.is_text);
+
+        let with_sticker_emoji = json!({
+            "id": 5002,
+            "chat_id": 42,
+            "is_outgoing": false,
+            "date": 1_700_000_001,
+            "content": {
+                "@type": "messageAnimatedEmoji",
+                "animated_emoji": {
+                    "@type": "animatedEmoji",
+                    "sticker": {
+                        "@type": "sticker",
+                        "emoji": "🫶"
+                    }
+                }
+            }
+        });
+        let parsed_sticker = MessageItem::from_tdlib_with_user_names(
+            &with_sticker_emoji,
+            Some("Peer"),
+            "Fallback",
+            &HashMap::new(),
+        )
+        .expect("messageAnimatedEmoji with sticker emoji should parse");
+        assert_eq!(parsed_sticker.text, "🫶");
+
+        let without_emoji = json!({
+            "id": 5003,
+            "chat_id": 42,
+            "is_outgoing": false,
+            "date": 1_700_000_002,
+            "content": {
+                "@type": "messageAnimatedEmoji"
+            }
+        });
+        let parsed_fallback = MessageItem::from_tdlib_with_user_names(
+            &without_emoji,
+            Some("Peer"),
+            "Fallback",
+            &HashMap::new(),
+        )
+        .expect("messageAnimatedEmoji without emoji should fall back");
+        assert_eq!(parsed_fallback.text, gettext("Emoji"));
     }
 }

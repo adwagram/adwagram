@@ -405,9 +405,6 @@ fn build_message_bubble(
     text.set_max_width_chars(60);
     text.set_selectable(true);
     text.add_css_class("message-text");
-    if is_emoji_only(&message.text) {
-        text.add_css_class("emoji-only");
-    }
     set_message_text(&text, message);
 
     let photo_container = GtkBox::new(Orientation::Vertical, 4);
@@ -698,10 +695,16 @@ fn is_emoji_only(text: &str) -> bool {
 
 fn set_message_text(label: &Label, message: &MessageItem) {
     if message.photo.is_some() || message.video.is_some() {
+        label.remove_css_class("emoji-only");
         let caption = message.caption.as_deref().filter(|c| !c.trim().is_empty());
         label.set_text(caption.unwrap_or_default());
         label.set_visible(caption.is_some());
     } else {
+        if is_emoji_only(&message.text) {
+            label.add_css_class("emoji-only");
+        } else {
+            label.remove_css_class("emoji-only");
+        }
         label.set_text(&message.text);
         label.set_visible(true);
     }

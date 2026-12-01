@@ -529,10 +529,11 @@ fn message_content_preview(content: Option<&Value>) -> String {
 
     match content.get("@type").and_then(Value::as_str) {
         Some("messageAnimatedEmoji") => content
-            .pointer("/animated_emoji/sticker/emoji")
+            .get("emoji")
+            .or_else(|| content.pointer("/animated_emoji/sticker/emoji"))
             .or_else(|| content.pointer("/sticker/emoji"))
             .and_then(Value::as_str)
-            .filter(|emoji| !emoji.is_empty())
+            .filter(|emoji| !emoji.trim().is_empty())
             .map(str::to_owned)
             .unwrap_or_else(|| gettext("Emoji")),
         Some("messageAnimation") => gettext("Animation"),

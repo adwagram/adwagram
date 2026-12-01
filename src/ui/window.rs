@@ -163,23 +163,67 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
     let attachment_button = Button::builder()
         .icon_name("mail-attachment-symbolic")
         .tooltip_text(gettext("Attach a file"))
+        .valign(gtk4::Align::Center)
         .build();
     attachment_button.add_css_class("flat");
+    set_accessible_metadata(
+        &attachment_button,
+        &gettext("Attach a file"),
+        &gettext("Choose a file to attach to this message"),
+        false,
+    );
 
     let message_entry = Entry::builder()
         .placeholder_text(gettext("Write a message..."))
         .hexpand(true)
+        .valign(gtk4::Align::Center)
         .build();
+    set_accessible_metadata(
+        &message_entry,
+        &gettext("Message text"),
+        &gettext("Write a message to send in the selected conversation"),
+        false,
+    );
+
+    let emoji_button = Button::builder()
+        .icon_name("face-smile-symbolic")
+        .tooltip_text(gettext("Insert emoji"))
+        .focus_on_click(false)
+        .valign(gtk4::Align::Center)
+        .build();
+    emoji_button.add_css_class("flat");
+    set_accessible_metadata(
+        &emoji_button,
+        &gettext("Insert emoji"),
+        &gettext("Open the emoji picker to insert an emoji at the cursor position"),
+        true,
+    );
 
     let send_button = Button::builder()
         .icon_name("mail-send-symbolic")
         .tooltip_text(gettext("Send"))
+        .valign(gtk4::Align::Center)
         .build();
     send_button.add_css_class("suggested-action");
     send_button.add_css_class("circular");
+    set_accessible_metadata(
+        &send_button,
+        &gettext("Send"),
+        &gettext("Send the current message"),
+        false,
+    );
     message_entry.set_sensitive(false);
     send_button.set_sensitive(false);
     attachment_button.set_sensitive(false);
+    message_entry
+        .bind_property("sensitive", &emoji_button, "sensitive")
+        .sync_create()
+        .build();
+
+    let entry_for_emoji = message_entry.clone();
+    emoji_button.connect_clicked(move |_| {
+        open_emoji_picker(&entry_for_emoji);
+    });
 
     let composer_mode = Rc::new(RefCell::new(ComposerMode::Normal));
     let saved_draft = Rc::new(RefCell::new(None));
@@ -505,6 +549,7 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
 
     input_box.append(&attachment_button);
     input_box.append(&message_entry);
+    input_box.append(&emoji_button);
     input_box.append(&send_button);
     let composer_box = GtkBox::new(Orientation::Vertical, 0);
     composer_box.append(&attachment_preview);
@@ -1172,6 +1217,45 @@ fn reset_composer(
     } else {
         saved_draft.borrow_mut().take();
     }
+}
+
+/// Sets translated accessibility label, description, and optional popup hint on a widget.
+fn set_accessible_metadata(
+    widget: &impl IsA<gtk4::Accessible>,
+    label: &str,
+    description: &str,
+    has_popup: bool,
+) {
+    if has_popup {
+        widget.update_property(&[
+            gtk4::accessible::Property::Label(label),
+            gtk4::accessible::Property::Description(description),
+            gtk4::accessible::Property::HasPopup(true),
+        ]);
+    } else {
+        widget.update_property(&[
+            gtk4::accessible::Property::Label(label),
+            gtk4::accessible::Property::Description(description),
+        ]);
+    }
+}
+
+/// Opens GTK4's native emoji chooser on the entry's text delegate while
+/// keeping focus on the message field and preserving cursor/selection state.
+fn open_emoji_picker(entry: &Entry) {
+    if !entry.is_sensitive() {
+        return;
+    }
+    let Some(text) = entry
+        .delegate()
+        .and_then(|delegate| delegate.downcast::<gtk4::Text>().ok())
+    else {
+        return;
+    };
+    if !text.has_focus() {
+        entry.grab_focus_without_selecting();
+    }
+    text.emit_insert_emoji();
 }
 
 fn clear_attachment_preview(
