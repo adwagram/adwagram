@@ -38,9 +38,14 @@ pub struct MessageItem {
     pub sender_name: String,
     pub sender_user_id: Option<i64>,
     pub is_outgoing: bool,
+    pub is_text: bool,
     pub text: String,
     pub caption: Option<String>,
     pub photo: Option<PhotoMedia>,
+    pub reply_to_message_id: Option<i64>,
+    pub reply_to_chat_id: Option<i64>,
+    pub reply_to_sender: Option<String>,
+    pub reply_to_text: Option<String>,
     pub service_action: Option<ServiceAction>,
     pub service_user_ids: Vec<i64>,
     pub is_edited: bool,
@@ -105,6 +110,12 @@ impl MessageItem {
         let content = message.get("content");
         let photo = content.and_then(parse_photo);
         let caption = content.and_then(photo_caption);
+        let is_text = content
+            .and_then(|content| content.get("@type"))
+            .and_then(Value::as_str)
+            == Some("messageText");
+        let (reply_to_message_id, reply_to_chat_id, reply_to_sender, reply_to_text) =
+            parse_reply_reference(message, user_names);
         let service = content.and_then(parse_service_action);
         let service_action = service.as_ref().map(|(action, _)| *action);
         let mut service_user_ids = service.map(|(_, user_ids)| user_ids).unwrap_or_default();
@@ -147,9 +158,14 @@ impl MessageItem {
             sender_name,
             sender_user_id,
             is_outgoing,
+            is_text,
             text,
             caption,
             photo,
+            reply_to_message_id,
+            reply_to_chat_id,
+            reply_to_sender,
+            reply_to_text,
             service_action,
             service_user_ids,
             is_edited: message
@@ -197,12 +213,24 @@ impl MessageStore {
     }
 
     pub fn upsert(&mut self, message: MessageItem) {
-        self.messages.insert((message.chat_id, message.id), message);
+        let key = (message.chat_id, message.id);
+        let mut message = message;
+        if let Some(previous) = self.messages.get(&key) {
+            preserve_reply_reference(&mut message, previous);
+        }
+        self.messages.insert(key, message);
     }
 
     pub fn replace(&mut self, chat_id: i64, old_id: i64, message: MessageItem) {
-        self.messages.remove(&(chat_id, old_id));
-        self.messages.insert((message.chat_id, message.id), message);
+        let mut message = message;
+        if let Some(previous) = self.messages.remove(&(chat_id, old_id)) {
+            preserve_reply_reference(&mut message, &previous);
+        }
+        self.upsert(message);
+    }
+
+    pub fn get(&self, chat_id: i64, message_id: i64) -> Option<&MessageItem> {
+        self.messages.get(&(chat_id, message_id))
     }
 
     pub fn mark_failed(&mut self, chat_id: i64, message_id: i64) {
@@ -237,6 +265,7 @@ impl MessageStore {
         let message = self.messages.get_mut(&(chat_id, message_id))?;
         message.caption = photo_caption(content);
         message.photo = parse_photo(content);
+        message.is_text = content.get("@type").and_then(Value::as_str) == Some("messageText");
         let service = parse_service_action(content);
         message.service_action = service.as_ref().map(|(action, _)| *action);
         message.service_user_ids = service.map(|(_, user_ids)| user_ids).unwrap_or_default();
@@ -331,6 +360,34 @@ impl MessageStore {
         }
     }
 
+    pub fn update_reply_references(
+        &mut self,
+        target_chat_id: i64,
+        target_message_id: i64,
+        sender_name: &str,
+        text: &str,
+    ) -> Vec<MessageItem> {
+        let mut updated = Vec::new();
+        for message in self.messages.values_mut().filter(|message| {
+            message.reply_to_chat_id == Some(target_chat_id)
+                && message.reply_to_message_id == Some(target_message_id)
+        }) {
+            let mut changed = false;
+            if message.reply_to_text.as_deref() != Some(text) {
+                message.reply_to_text = Some(text.to_owned());
+                changed = true;
+            }
+            if !sender_name.is_empty() && message.reply_to_sender.as_deref() != Some(sender_name) {
+                message.reply_to_sender = Some(sender_name.to_owned());
+                changed = true;
+            }
+            if changed {
+                updated.push(message.clone());
+            }
+        }
+        updated
+    }
+
     pub fn ordered(&self) -> Vec<MessageItem> {
         let mut messages: Vec<_> = self.messages.values().cloned().collect();
         messages.sort_by(|left, right| {
@@ -339,6 +396,24 @@ impl MessageStore {
                 .then_with(|| left.id.cmp(&right.id))
         });
         messages
+    }
+}
+
+fn preserve_reply_reference(message: &mut MessageItem, previous: &MessageItem) {
+    let same_target = message.reply_to_message_id == previous.reply_to_message_id
+        && message.reply_to_chat_id == previous.reply_to_chat_id;
+    if message.reply_to_message_id.is_none() {
+        message.reply_to_message_id = previous.reply_to_message_id;
+        message.reply_to_chat_id = previous.reply_to_chat_id;
+        message.reply_to_text = previous.reply_to_text.clone();
+        message.reply_to_sender = previous.reply_to_sender.clone();
+    } else if same_target {
+        if message.reply_to_text.is_none() {
+            message.reply_to_text = previous.reply_to_text.clone();
+        }
+        if message.reply_to_sender.is_none() {
+            message.reply_to_sender = previous.reply_to_sender.clone();
+        }
     }
 }
 
@@ -392,6 +467,64 @@ fn message_text(content: Option<&Value>) -> String {
             gettext("Unsupported message")
         }
     }
+}
+
+fn parse_reply_reference(
+    message: &Value,
+    user_names: &HashMap<i64, String>,
+) -> (Option<i64>, Option<i64>, Option<String>, Option<String>) {
+    let reply = message.get("reply_to");
+    let Some(reply_to_message_id) = reply
+        .and_then(|reply| reply.get("message_id"))
+        .and_then(Value::as_i64)
+        .or_else(|| message.get("reply_to_message_id").and_then(Value::as_i64))
+        .filter(|message_id| *message_id > 0)
+    else {
+        return (None, None, None, None);
+    };
+    let reply_to_chat_id = reply
+        .and_then(|reply| reply.get("chat_id"))
+        .and_then(Value::as_i64)
+        .or_else(|| message.get("chat_id").and_then(Value::as_i64));
+    let embedded_message = reply
+        .and_then(|reply| reply.get("reply_to_message"))
+        .or_else(|| message.get("reply_to_message"));
+    let reply_to_sender_id = reply
+        .and_then(|reply| {
+            reply
+                .pointer("/origin/@type")
+                .filter(|kind| kind.as_str() == Some("messageOriginUser"))
+                .and_then(|_| reply.pointer("/origin/sender_user_id"))
+        })
+        .or_else(|| {
+            embedded_message.and_then(|reply| {
+                reply
+                    .pointer("/sender_id/@type")
+                    .filter(|kind| kind.as_str() == Some("messageSenderUser"))
+                    .and_then(|_| reply.pointer("/sender_id/user_id"))
+            })
+        })
+        .and_then(Value::as_i64);
+    let reply_to_sender = reply_to_sender_id.and_then(|id| user_names.get(&id).cloned());
+    let reply_content = reply
+        .and_then(|reply| reply.get("content"))
+        .or_else(|| embedded_message.and_then(|reply| reply.get("content")));
+    let reply_to_text = reply_content
+        .map(|content| message_text(Some(content)))
+        .filter(|text| !text.trim().is_empty() && text != &gettext("Unsupported message"))
+        .or_else(|| {
+            reply
+                .and_then(|reply| reply.pointer("/quote/text/text"))
+                .and_then(Value::as_str)
+                .filter(|text| !text.trim().is_empty())
+                .map(str::to_owned)
+        });
+    (
+        Some(reply_to_message_id),
+        reply_to_chat_id,
+        reply_to_sender,
+        reply_to_text,
+    )
 }
 
 fn parse_service_action(content: &Value) -> Option<(ServiceAction, Vec<i64>)> {
@@ -605,6 +738,151 @@ mod tests {
         assert_eq!(message.sender_name, "You");
         assert_eq!(message.sender_user_id, Some(9));
         assert_eq!(message.status, MessageStatus::Sending);
+    }
+
+    #[test]
+    fn parses_reply_target_and_quote_for_the_conversation_bubble() {
+        let message = MessageItem::from_tdlib(
+            &json!({
+                "id": 50,
+                "chat_id": 7,
+                "date": 1_700_000_000,
+                "reply_to": {
+                    "@type": "messageReplyToMessage",
+                    "message_id": 12,
+                    "quote": {
+                        "text": {
+                            "@type": "formattedText",
+                            "text": "quoted text"
+                        }
+                    },
+                    "content": {
+                        "@type": "messageText",
+                        "text": {"text": "original message contents"}
+                    }
+                },
+                "content": {
+                    "@type": "messageText",
+                    "text": {"text": "reply"}
+                }
+            }),
+            Some("Andrea"),
+            "Unknown sender",
+        )
+        .expect("message should parse");
+
+        assert_eq!(message.reply_to_message_id, Some(12));
+        assert_eq!(
+            message.reply_to_text.as_deref(),
+            Some("original message contents")
+        );
+        assert_eq!(message.reply_to_chat_id, Some(7));
+        assert!(message.is_text);
+    }
+
+    #[test]
+    fn fills_reply_preview_after_fetching_the_target_message() {
+        let reply = MessageItem::from_tdlib(
+            &json!({
+                "id": 50,
+                "chat_id": 7,
+                "reply_to": {
+                    "@type": "messageReplyToMessage",
+                    "message_id": 12,
+                    "chat_id": 7
+                },
+                "content": {
+                    "@type": "messageText",
+                    "text": {"text": "the answer"}
+                }
+            }),
+            None,
+            "Contact",
+        )
+        .expect("reply should parse");
+        let mut store = MessageStore::default();
+        store.upsert(reply);
+
+        let updated = store.update_reply_references(7, 12, "Andrea", "the cited message");
+
+        assert_eq!(updated.len(), 1);
+        assert_eq!(updated[0].reply_to_sender.as_deref(), Some("Andrea"));
+        assert_eq!(
+            updated[0].reply_to_text.as_deref(),
+            Some("the cited message")
+        );
+    }
+
+    #[test]
+    fn preserves_own_reply_reference_when_tdlib_confirms_a_send_without_it() {
+        let pending = MessageItem::from_tdlib(
+            &json!({
+                "id": -50,
+                "chat_id": 7,
+                "reply_to": {
+                    "@type": "messageReplyToMessage",
+                    "message_id": 12,
+                    "chat_id": 7
+                },
+                "content": {
+                    "@type": "messageText",
+                    "text": {"text": "my answer"}
+                }
+            }),
+            Some("You"),
+            "Contact",
+        )
+        .expect("pending reply should parse");
+        let confirmed = MessageItem::from_tdlib(
+            &json!({
+                "id": 51,
+                "chat_id": 7,
+                "is_outgoing": true,
+                "content": {
+                    "@type": "messageText",
+                    "text": {"text": "my answer"}
+                }
+            }),
+            None,
+            "Contact",
+        )
+        .expect("confirmed message should parse");
+        let mut store = MessageStore::default();
+        store.upsert(pending);
+
+        store.replace(7, -50, confirmed);
+
+        let message = store.get(7, 51).expect("confirmed reply should remain");
+        assert_eq!(message.reply_to_message_id, Some(12));
+        assert_eq!(message.reply_to_chat_id, Some(7));
+    }
+
+    #[test]
+    fn ignores_missing_or_zero_reply_message_ids() {
+        for reply_fields in [
+            json!({"reply_to": {"@type": "messageReplyToMessage"}}),
+            json!({"reply_to_message_id": 0}),
+        ] {
+            let mut raw = json!({
+                "id": 51,
+                "chat_id": 7,
+                "content": {
+                    "@type": "messageText",
+                    "text": {"text": "ordinary message"}
+                }
+            });
+            raw.as_object_mut().expect("message is an object").extend(
+                reply_fields
+                    .as_object()
+                    .expect("reply fields are an object")
+                    .clone(),
+            );
+            let message = MessageItem::from_tdlib(&raw, None, "Unknown sender")
+                .expect("message should parse");
+
+            assert_eq!(message.reply_to_message_id, None);
+            assert_eq!(message.reply_to_text, None);
+        }
     }
 
     #[test]

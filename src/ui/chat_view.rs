@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Label, ListBox, ListBoxRow, Orientation, Picture, PolicyType,
-    ScrolledWindow,
+    gio, Align, Box as GtkBox, Label, ListBox, ListBoxRow, MenuButton, Orientation, Picture,
+    PolicyType, ScrolledWindow,
 };
 use libadwaita::glib;
 
@@ -13,10 +13,24 @@ use crate::i18n::gettext;
 use crate::telegram::messages::{MessageItem, MessageStatus};
 
 type LoadOlderHandler = Rc<dyn Fn()>;
+type MessageActionHandler = Rc<dyn Fn(MessageAction, MessageItem)>;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MessageAction {
+    Reply,
+    Forward,
+    Edit,
+    Delete,
+    DeleteFor(bool),
+    ForwardTo(i64),
+}
 
 #[derive(Clone)]
 struct MessageRow {
     widget: ListBoxRow,
+    reply_container: GtkBox,
+    reply_sender: Label,
+    reply_text: Label,
     text: Label,
     photo_container: GtkBox,
     photo: Picture,
@@ -32,6 +46,7 @@ pub struct ChatView {
     message_list: ListBox,
     message_rows: Rc<RefCell<HashMap<(i64, i64), MessageRow>>>,
     load_older_handler: Rc<RefCell<Option<LoadOlderHandler>>>,
+    message_action_handler: Rc<RefCell<Option<MessageActionHandler>>>,
     suppress_scroll_handler: Rc<Cell<usize>>,
 }
 
@@ -78,6 +93,7 @@ pub fn build_chat_view() -> ChatView {
         message_list,
         message_rows: Rc::new(RefCell::new(HashMap::new())),
         load_older_handler,
+        message_action_handler: Rc::new(RefCell::new(None)),
         suppress_scroll_handler,
     }
 }
@@ -88,6 +104,13 @@ impl ChatView {
         F: Fn() + 'static,
     {
         *self.load_older_handler.borrow_mut() = Some(Rc::new(handler));
+    }
+
+    pub fn set_message_action_handler<F>(&self, handler: F)
+    where
+        F: Fn(MessageAction, MessageItem) + 'static,
+    {
+        *self.message_action_handler.borrow_mut() = Some(Rc::new(handler));
     }
 
     pub fn clear(&self) {
@@ -155,7 +178,7 @@ impl ChatView {
                 "GTK conversation appended special row: service={is_service}, emoji_only={emoji_only}"
             );
         }
-        let row = build_message_bubble(message);
+        let row = build_message_bubble(message, self.message_action_handler.borrow().clone());
         self.message_list.append(&row.widget);
         self.message_rows
             .borrow_mut()
@@ -179,6 +202,12 @@ impl ChatView {
         self.suppress_scroll_handler
             .set(self.suppress_scroll_handler.get().saturating_add(1));
         set_message_text(&row.text, message);
+        set_reply_reference(
+            &row.reply_container,
+            &row.reply_sender,
+            &row.reply_text,
+            message,
+        );
         update_photo_display(&row, message);
         row.edited.set_visible(message.is_edited);
         if let Some(status) = &row.status {
@@ -237,7 +266,10 @@ fn restore_scroll_position(
     adjustment.set_value((previous_value + added_height).clamp(lower, max_value));
 }
 
-fn build_message_bubble(message: &MessageItem) -> MessageRow {
+fn build_message_bubble(
+    message: &MessageItem,
+    action_handler: Option<MessageActionHandler>,
+) -> MessageRow {
     let row = ListBoxRow::new();
     row.set_selectable(false);
     row.set_activatable(false);
@@ -275,6 +307,22 @@ fn build_message_bubble(message: &MessageItem) -> MessageRow {
         bubble.append(&sender);
     }
 
+    let reply_container = GtkBox::new(Orientation::Vertical, 2);
+    reply_container.add_css_class("reply-reference");
+    let reply_sender = Label::new(None);
+    reply_sender.set_xalign(0.0);
+    reply_sender.add_css_class("caption");
+    reply_sender.add_css_class("heading");
+    let reply_text = Label::new(None);
+    reply_text.set_xalign(0.0);
+    reply_text.set_wrap(true);
+    reply_text.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
+    reply_text.set_max_width_chars(55);
+    reply_container.append(&reply_sender);
+    reply_container.append(&reply_text);
+    set_reply_reference(&reply_container, &reply_sender, &reply_text, message);
+    bubble.append(&reply_container);
+
     let text = Label::new(None);
     text.set_xalign(0.0);
     text.set_wrap(true);
@@ -303,6 +351,9 @@ fn build_message_bubble(message: &MessageItem) -> MessageRow {
     let photo_path = Rc::new(RefCell::new(None));
     let row = MessageRow {
         widget: row,
+        reply_container,
+        reply_sender,
+        reply_text,
         text,
         photo_container,
         photo,
@@ -330,6 +381,55 @@ fn build_message_bubble(message: &MessageItem) -> MessageRow {
     let time = Label::new(Some(&message.formatted_time()));
     time.add_css_class("caption");
     metadata.append(&time);
+    if let Some(action_handler) = action_handler {
+        let menu = gio::Menu::new();
+        let action_group = gio::SimpleActionGroup::new();
+        append_message_action(
+            &menu,
+            &action_group,
+            &gettext("Reply"),
+            "reply",
+            MessageAction::Reply,
+            message,
+            &action_handler,
+        );
+        append_message_action(
+            &menu,
+            &action_group,
+            &gettext("Forward"),
+            "forward",
+            MessageAction::Forward,
+            message,
+            &action_handler,
+        );
+        if message.is_outgoing && message.is_text {
+            append_message_action(
+                &menu,
+                &action_group,
+                &gettext("Edit"),
+                "edit",
+                MessageAction::Edit,
+                message,
+                &action_handler,
+            );
+        }
+        append_message_action(
+            &menu,
+            &action_group,
+            &gettext("Delete"),
+            "delete",
+            MessageAction::Delete,
+            message,
+            &action_handler,
+        );
+        let menu_button = MenuButton::builder()
+            .icon_name("view-more-symbolic")
+            .menu_model(&menu)
+            .tooltip_text(gettext("Message actions"))
+            .build();
+        menu_button.insert_action_group("message", Some(&action_group));
+        metadata.append(&menu_button);
+    }
     bubble.append(&metadata);
 
     if is_service {
@@ -351,6 +451,48 @@ fn build_message_bubble(message: &MessageItem) -> MessageRow {
     row.edited = edited;
     row.status = status;
     row
+}
+
+fn append_message_action(
+    menu: &gio::Menu,
+    action_group: &gio::SimpleActionGroup,
+    title: &str,
+    action_name: &str,
+    action: MessageAction,
+    message: &MessageItem,
+    handler: &MessageActionHandler,
+) {
+    let menu_action = gio::SimpleAction::new(action_name, None);
+    let handler = handler.clone();
+    let message = message.clone();
+    menu_action.connect_activate(move |_, _| {
+        handler(action, message.clone());
+    });
+    action_group.add_action(&menu_action);
+    menu.append(Some(title), Some(&format!("message.{action_name}")));
+}
+
+fn set_reply_reference(container: &GtkBox, sender: &Label, text: &Label, message: &MessageItem) {
+    if !message
+        .reply_to_message_id
+        .is_some_and(|message_id| message_id > 0)
+    {
+        container.set_visible(false);
+        return;
+    }
+    sender.set_text(
+        message
+            .reply_to_sender
+            .as_deref()
+            .unwrap_or(&gettext("Reply to message")),
+    );
+    let reply_text = message
+        .reply_to_text
+        .as_deref()
+        .filter(|text| !text.is_empty());
+    text.set_text(reply_text.unwrap_or_default());
+    text.set_visible(reply_text.is_some());
+    container.set_visible(true);
 }
 
 fn is_emoji_only(text: &str) -> bool {

@@ -17,8 +17,9 @@ use telegram::accounts::AccountManager;
 use telegram::client::{Client, TdlibRuntime};
 use telegram::messages::{MessageItem, MessageStatus, MessageStore};
 use telegram::models::ChatStore;
+use ui::chat_view::MessageAction;
 use ui::login_wizard::LoginWizard;
-use ui::window::MainView;
+use ui::window::{ComposerMode, ComposerSubmission, MainView};
 
 const APP_ID: &str = "io.github.adwagram.AdwaGram";
 
@@ -30,8 +31,11 @@ struct AccountSession {
     chat_store: ChatStore,
     open_chat_id: Option<i64>,
     message_store: MessageStore,
+    pending_reply_sends: HashMap<String, ReplyPreview>,
+    next_reply_send_id: u64,
     downloaded_photo_paths: HashMap<i64, String>,
     requested_photo_file_ids: HashSet<i64>,
+    requested_reply_message_ids: HashSet<(i64, i64)>,
     user_names: HashMap<i64, String>,
     requested_user_ids: HashSet<i64>,
     requested_chat_ids: HashSet<i64>,
@@ -52,6 +56,14 @@ struct AccountSession {
     connection_was_waiting: bool,
     logout_requested: bool,
     logout_completion: Option<Rc<dyn Fn()>>,
+}
+
+#[derive(Clone)]
+struct ReplyPreview {
+    target_chat_id: i64,
+    target_message_id: i64,
+    sender_name: Option<String>,
+    text: Option<String>,
 }
 
 struct ApplicationState {
@@ -148,11 +160,19 @@ fn main() -> glib::ExitCode {
             }
         });
         let weak_state = Rc::downgrade(&state);
-        state.main_view.set_send_message_handler(move |text| {
+        state.main_view.set_send_message_handler(move |submission| {
             weak_state
                 .upgrade()
-                .is_some_and(|state| send_message(&state, &text))
+                .is_some_and(|state| send_message(&state, &submission))
         });
+        let weak_state = Rc::downgrade(&state);
+        state
+            .main_view
+            .set_message_action_handler(move |action, message| {
+                if let Some(state) = weak_state.upgrade() {
+                    handle_message_action(&state, action, message);
+                }
+            });
         let weak_state = Rc::downgrade(&state);
         state
             .main_view
@@ -326,8 +346,11 @@ fn start_account(state: &Rc<ApplicationState>, account_id: String, show_wizard: 
             chat_store: ChatStore::default(),
             open_chat_id: None,
             message_store: MessageStore::default(),
+            pending_reply_sends: HashMap::new(),
+            next_reply_send_id: 0,
             downloaded_photo_paths: HashMap::new(),
             requested_photo_file_ids: HashSet::new(),
+            requested_reply_message_ids: HashSet::new(),
             user_names: HashMap::new(),
             requested_user_ids: HashSet::new(),
             requested_chat_ids: HashSet::new(),
@@ -626,6 +649,10 @@ fn process_update(state: &Rc<ApplicationState>, account_id: &str, update: Value)
             request.is_some_and(|request| request.starts_with("adwagram-search-"));
         let is_history_request =
             request.is_some_and(|request| request.starts_with("adwagram-history:"));
+        let is_reply_request =
+            request.is_some_and(|request| request.starts_with("adwagram-reply:"));
+        let is_send_reply_request =
+            request.is_some_and(|request| request.starts_with("adwagram-send-reply:"));
         let is_logout_request =
             request.is_some_and(|request| request.starts_with("adwagram-logout:"));
         if is_logout_request {
@@ -657,6 +684,12 @@ fn process_update(state: &Rc<ApplicationState>, account_id: &str, update: Value)
                 {
                     session.requested_photo_file_ids.remove(&file_id);
                 }
+                if let Some(target) = parse_reply_target_request(request) {
+                    session.requested_reply_message_ids.remove(&target);
+                }
+                if is_send_reply_request {
+                    session.pending_reply_sends.remove(request);
+                }
             }
         }
         if code == Some(404) && request == Some("adwagram-load-chats") {
@@ -665,6 +698,8 @@ fn process_update(state: &Rc<ApplicationState>, account_id: &str, update: Value)
             eprintln!("TDLib chat search failed ({account_id}, code={code:?}): {message}");
         } else if is_history_request {
             eprintln!("TDLib chat history failed ({account_id}, code={code:?}): {message}");
+        } else if is_reply_request {
+            eprintln!("TDLib reply target lookup failed ({account_id}, code={code:?}): {message}");
         } else {
             eprintln!("Errore TDLib ({account_id}, request={request:?}, code={code:?}): {message}");
         }
@@ -684,6 +719,7 @@ fn process_update(state: &Rc<ApplicationState>, account_id: &str, update: Value)
         let is_visible_wizard = state.wizard_account_id.borrow().as_deref() == Some(account_id);
         if !(code == Some(404) && request == Some("adwagram-load-chats"))
             && !suppress_history_error
+            && !is_reply_request
             && (!is_search_request || show_search_error)
             && (is_active_account || is_visible_wizard)
         {
@@ -1209,6 +1245,151 @@ fn request_user_profile(state: &Rc<ApplicationState>, account_id: &str, user_id:
     }
 }
 
+fn request_missing_reply_messages(
+    state: &Rc<ApplicationState>,
+    account_id: &str,
+    messages: &[MessageItem],
+) {
+    let (client, targets) = {
+        let mut sessions = state.sessions.borrow_mut();
+        let Some(session) = sessions.get_mut(account_id) else {
+            return;
+        };
+        let Some(client) = session.client.clone() else {
+            return;
+        };
+        let targets = messages
+            .iter()
+            .filter(|message| message.reply_to_text.is_none())
+            .filter_map(|message| {
+                let message_id = message.reply_to_message_id?;
+                let chat_id = message.reply_to_chat_id.unwrap_or(message.chat_id);
+                session
+                    .requested_reply_message_ids
+                    .insert((chat_id, message_id))
+                    .then_some((chat_id, message_id))
+            })
+            .collect::<Vec<_>>();
+        (client, targets)
+    };
+
+    for (chat_id, message_id) in targets {
+        let extra = format!("adwagram-reply:{chat_id}:{message_id}");
+        if let Err(error) = client.send(json!({
+            "@type": "getMessage",
+            "@extra": extra,
+            "chat_id": chat_id,
+            "message_id": message_id
+        })) {
+            if let Some(session) = state.sessions.borrow_mut().get_mut(account_id) {
+                session
+                    .requested_reply_message_ids
+                    .remove(&(chat_id, message_id));
+            }
+            eprintln!("Could not request a replied-to message ({account_id}): {error}");
+        }
+    }
+}
+
+fn parse_reply_target_request(extra: &str) -> Option<(i64, i64)> {
+    let mut parts = extra.strip_prefix("adwagram-reply:")?.split(':');
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+}
+
+fn process_reply_message_response(state: &Rc<ApplicationState>, account_id: &str, update: &Value) {
+    let Some(target) = update
+        .get("@extra")
+        .and_then(Value::as_str)
+        .and_then(parse_reply_target_request)
+    else {
+        return;
+    };
+    let Some(raw_message_id) = update.get("id").and_then(Value::as_i64) else {
+        return;
+    };
+    let Some(raw_chat_id) = update.get("chat_id").and_then(Value::as_i64) else {
+        return;
+    };
+    if target != (raw_chat_id, raw_message_id) {
+        eprintln!("TDLib reply target response did not match its request ({account_id})");
+        return;
+    }
+
+    let (updated_messages, requested_users) = {
+        let mut sessions = state.sessions.borrow_mut();
+        let Some(session) = sessions.get_mut(account_id) else {
+            return;
+        };
+        session.requested_reply_message_ids.remove(&target);
+        let Some((target_message, requested_users)) = prepare_message(session, update) else {
+            return;
+        };
+        let updated_messages = session.message_store.update_reply_references(
+            target.0,
+            target.1,
+            &target_message.sender_name,
+            &target_message.text,
+        );
+        (updated_messages, requested_users)
+    };
+    request_sender_users(state, account_id, requested_users);
+    if state.active_account_id.borrow().as_str() == account_id {
+        for message in &updated_messages {
+            state.main_view.update_message(message);
+        }
+    }
+    eprintln!(
+        "TDLib reply target resolved ({account_id}): updated {} message references",
+        updated_messages.len()
+    );
+}
+
+fn process_reply_send_response(state: &Rc<ApplicationState>, account_id: &str, update: &Value) {
+    let Some(extra) = update.get("@extra").and_then(Value::as_str) else {
+        return;
+    };
+    let (Some(chat_id), Some(message_id)) = (
+        update.get("chat_id").and_then(Value::as_i64),
+        update.get("id").and_then(Value::as_i64),
+    ) else {
+        return;
+    };
+    let (messages, requested_users, is_open_chat) = {
+        let mut sessions = state.sessions.borrow_mut();
+        let Some(session) = sessions.get_mut(account_id) else {
+            return;
+        };
+        let Some(preview) = session.pending_reply_sends.remove(extra) else {
+            return;
+        };
+        let Some((mut sent_message, requested_users)) = prepare_message(session, update) else {
+            return;
+        };
+        sent_message.reply_to_message_id = Some(preview.target_message_id);
+        sent_message.reply_to_chat_id = Some(preview.target_chat_id);
+        sent_message.reply_to_sender = preview.sender_name.or(sent_message.reply_to_sender);
+        sent_message.reply_to_text = preview.text.or(sent_message.reply_to_text);
+        session
+            .requested_reply_message_ids
+            .remove(&(preview.target_chat_id, preview.target_message_id));
+        session.message_store.upsert(sent_message);
+        (
+            session.message_store.ordered(),
+            requested_users,
+            session.open_chat_id == Some(chat_id),
+        )
+    };
+    request_sender_users(state, account_id, requested_users);
+    request_missing_reply_messages(state, account_id, &messages);
+    if is_open_chat && state.active_account_id.borrow().as_str() == account_id {
+        state.main_view.set_messages(chat_id, &messages);
+        request_photo_downloads(state, account_id, &messages);
+    }
+    eprintln!(
+        "TDLib sent reply response applied ({account_id}): chat={chat_id}, message={message_id}"
+    );
+}
+
 fn chat_id_from_update(update: &Value) -> Option<i64> {
     match update.get("@type").and_then(Value::as_str) {
         Some("chat") => update.get("id").and_then(Value::as_i64),
@@ -1224,39 +1405,182 @@ fn chat_id_from_update(update: &Value) -> Option<i64> {
     }
 }
 
-fn send_message(state: &Rc<ApplicationState>, text: &str) -> bool {
+fn send_message(state: &Rc<ApplicationState>, submission: &ComposerSubmission) -> bool {
     let account_id = state.active_account_id.borrow().clone();
-    let (client, chat_id) = {
-        let sessions = state.sessions.borrow();
-        let Some(session) = sessions.get(&account_id) else {
+    let (client, request, pending_reply_extra) = {
+        let mut sessions = state.sessions.borrow_mut();
+        let Some(session) = sessions.get_mut(&account_id) else {
             return false;
         };
-        (session.client.clone(), session.open_chat_id)
+        let (Some(client), Some(chat_id)) = (session.client.clone(), session.open_chat_id) else {
+            return false;
+        };
+        let mut request = build_message_request(chat_id, submission);
+        let pending_reply_extra = if let ComposerMode::Reply(target_message_id) = submission.mode {
+            session.next_reply_send_id = session.next_reply_send_id.wrapping_add(1);
+            let extra = format!("adwagram-send-reply:{}", session.next_reply_send_id);
+            let preview = session
+                .message_store
+                .get(chat_id, target_message_id)
+                .map(|target| {
+                    let text = target
+                        .caption
+                        .as_deref()
+                        .filter(|text| !text.trim().is_empty())
+                        .unwrap_or(&target.text);
+                    ReplyPreview {
+                        target_chat_id: chat_id,
+                        target_message_id,
+                        sender_name: (!target.sender_name.is_empty())
+                            .then(|| target.sender_name.clone()),
+                        text: (!text.trim().is_empty()).then(|| text.to_owned()),
+                    }
+                })
+                .unwrap_or(ReplyPreview {
+                    target_chat_id: chat_id,
+                    target_message_id,
+                    sender_name: None,
+                    text: None,
+                });
+            session.pending_reply_sends.insert(extra.clone(), preview);
+            request["@extra"] = json!(extra);
+            Some(extra)
+        } else {
+            None
+        };
+        (client, request, pending_reply_extra)
     };
-    let (Some(client), Some(chat_id)) = (client, chat_id) else {
-        return false;
-    };
-    match client.send(json!({
-        "@type": "sendMessage",
-        "chat_id": chat_id,
-        "input_message_content": {
-            "@type": "inputMessageText",
-            "text": {
-                "@type": "formattedText",
-                "text": text
-            }
-        }
-    })) {
+    match client.send(request) {
         Ok(()) => true,
         Err(error) => {
+            if let Some(extra) = pending_reply_extra {
+                if let Some(session) = state.sessions.borrow_mut().get_mut(&account_id) {
+                    session.pending_reply_sends.remove(&extra);
+                }
+            }
             eprintln!("Impossibile inviare il messaggio: {error}");
             false
         }
     }
 }
 
+fn build_message_request(chat_id: i64, submission: &ComposerSubmission) -> Value {
+    match submission.mode {
+        ComposerMode::Edit(message_id) => json!({
+            "@type": "editMessageText",
+            "chat_id": chat_id,
+            "message_id": message_id,
+            "input_message_content": {
+                "@type": "inputMessageText",
+                "text": {
+                    "@type": "formattedText",
+                    "text": submission.text.clone()
+                }
+            }
+        }),
+        mode => {
+            let mut request = json!({
+                "@type": "sendMessage",
+                "chat_id": chat_id,
+                "input_message_content": {
+                    "@type": "inputMessageText",
+                    "text": {
+                        "@type": "formattedText",
+                        "text": submission.text.clone()
+                    }
+                }
+            });
+            if let ComposerMode::Reply(message_id) = mode {
+                request["reply_to"] = json!({
+                    "@type": "inputMessageReplyToMessage",
+                    "message_id": message_id
+                });
+            }
+            request
+        }
+    }
+}
+
+fn handle_message_action(
+    state: &Rc<ApplicationState>,
+    action: MessageAction,
+    message: MessageItem,
+) {
+    let account_id = state.active_account_id.borrow().clone();
+    let client = state
+        .sessions
+        .borrow()
+        .get(&account_id)
+        .and_then(|session| session.client.clone());
+    let Some(client) = client else {
+        return;
+    };
+
+    match action {
+        MessageAction::Reply => state.main_view.begin_reply(&message),
+        MessageAction::Edit => {
+            if message.is_outgoing && message.is_text {
+                state.main_view.begin_edit(&message);
+            }
+        }
+        MessageAction::DeleteFor(revoke) => {
+            if let Err(error) = client.send(json!({
+                "@type": "deleteMessages",
+                "chat_id": message.chat_id,
+                "message_ids": [message.id],
+                "revoke": revoke
+            })) {
+                eprintln!("Impossibile eliminare il messaggio: {error}");
+                state
+                    .main_view
+                    .show_toast(&gettext("Could not delete the message."));
+            }
+        }
+        MessageAction::ForwardTo(destination_chat_id) => {
+            if let Err(error) = client.send(json!({
+                "@type": "forwardMessages",
+                "chat_id": destination_chat_id,
+                "from_chat_id": message.chat_id,
+                "message_ids": [message.id],
+                "options": {
+                    "@type": "messageSendOptions",
+                    "disable_notification": false,
+                    "from_background": false
+                },
+                "send_copy": false,
+                "remove_caption": false
+            })) {
+                eprintln!("Impossibile inoltrare il messaggio: {error}");
+                state
+                    .main_view
+                    .show_toast(&gettext("Could not forward the message."));
+            } else {
+                state.main_view.show_toast(&gettext("Message forwarded."));
+            }
+        }
+        MessageAction::Delete => {}
+        MessageAction::Forward => {}
+    }
+}
+
 fn process_message_update(state: &Rc<ApplicationState>, account_id: &str, update: &Value) {
     match update.get("@type").and_then(Value::as_str) {
+        Some("message")
+            if update
+                .get("@extra")
+                .and_then(Value::as_str)
+                .is_some_and(|extra| extra.starts_with("adwagram-send-reply:")) =>
+        {
+            process_reply_send_response(state, account_id, update);
+        }
+        Some("message")
+            if update
+                .get("@extra")
+                .and_then(Value::as_str)
+                .is_some_and(|extra| extra.starts_with("adwagram-reply:")) =>
+        {
+            process_reply_message_response(state, account_id, update);
+        }
         Some("user") => process_user_response(state, account_id, update),
         Some("updateUser") => {
             if let Some(user) = update.get("user") {
@@ -1524,6 +1848,7 @@ fn process_history_response(state: &Rc<ApplicationState>, account_id: &str, upda
         )
     };
     request_sender_users(state, account_id, requested_users);
+    request_missing_reply_messages(state, account_id, &messages);
     if state.active_account_id.borrow().as_str() == account_id {
         state
             .main_view
@@ -1621,6 +1946,7 @@ fn process_new_message(state: &Rc<ApplicationState>, account_id: &str, update: &
         (message_id, requested_users, session.message_store.ordered())
     };
     request_sender_users(state, account_id, result.1);
+    request_missing_reply_messages(state, account_id, &result.2);
     if state.active_account_id.borrow().as_str() == account_id {
         state.main_view.set_messages(chat_id, &result.2);
         request_photo_downloads(state, account_id, &result.2);
@@ -1653,6 +1979,7 @@ fn process_message_send_succeeded(state: &Rc<ApplicationState>, account_id: &str
         (requested_users, session.message_store.ordered())
     };
     request_sender_users(state, account_id, requested_user);
+    request_missing_reply_messages(state, account_id, &messages);
     if state.active_account_id.borrow().as_str() == account_id {
         state.main_view.set_messages(chat_id, &messages);
         request_photo_downloads(state, account_id, &messages);
@@ -2301,10 +2628,57 @@ use libadwaita::glib;
 #[cfg(test)]
 mod tests {
     use super::{
-        account_username, parse_history_request, should_retry_initial_history,
-        telegram_error_message,
+        account_username, build_message_request, parse_history_request,
+        should_retry_initial_history, telegram_error_message,
     };
+    use crate::ui::window::{ComposerMode, ComposerSubmission};
     use serde_json::json;
+
+    #[test]
+    fn builds_normal_reply_and_edit_requests_with_the_expected_tdlib_shapes() {
+        let normal = build_message_request(
+            7,
+            &ComposerSubmission {
+                text: "hello".to_owned(),
+                mode: ComposerMode::Normal,
+            },
+        );
+        assert_eq!(normal["@type"], "sendMessage");
+        assert!(normal.get("reply_to").is_none());
+        assert_eq!(
+            normal.pointer("/input_message_content/text/text"),
+            Some(&json!("hello"))
+        );
+
+        let reply = build_message_request(
+            7,
+            &ComposerSubmission {
+                text: "answer".to_owned(),
+                mode: ComposerMode::Reply(42),
+            },
+        );
+        assert_eq!(
+            reply.get("reply_to"),
+            Some(&json!({
+                "@type": "inputMessageReplyToMessage",
+                "message_id": 42
+            }))
+        );
+
+        let edit = build_message_request(
+            7,
+            &ComposerSubmission {
+                text: "edited".to_owned(),
+                mode: ComposerMode::Edit(42),
+            },
+        );
+        assert_eq!(edit["@type"], "editMessageText");
+        assert_eq!(edit["message_id"], 42);
+        assert_eq!(
+            edit.pointer("/input_message_content/text/text"),
+            Some(&json!("edited"))
+        );
+    }
 
     #[test]
     fn reads_current_and_legacy_telegram_usernames() {

@@ -4,25 +4,40 @@ use std::rc::Rc;
 
 use gtk4::prelude::*;
 use gtk4::{
-    gio, Box as GtkBox, Button, Entry, Label, ListBox, MenuButton, Orientation, PolicyType,
-    ScrolledWindow, SearchEntry, SelectionMode,
+    gio, Box as GtkBox, Button, Entry, Label, ListBox, ListBoxRow, MenuButton, Orientation,
+    PolicyType, ScrolledWindow, SearchEntry, SelectionMode,
 };
 use libadwaita::{
     HeaderBar, NavigationPage, NavigationSplitView, StatusPage, Toast, ToastOverlay, ToolbarView,
     WindowTitle,
 };
 
-use crate::i18n::gettext;
+use crate::i18n::{gettext, gettext_format};
 use crate::telegram::messages::MessageItem;
 use crate::telegram::models::ChatItem;
 
 use super::chat_row::{build_chat_row, install_css, ChatRow};
-use super::chat_view::{build_chat_view, ChatView};
+use super::chat_view::{build_chat_view, ChatView, MessageAction};
 
 type ChatSelectedHandler = Rc<dyn Fn(Option<(i64, String)>)>;
-type SendMessageHandler = Rc<dyn Fn(String) -> bool>;
+type SendMessageHandler = Rc<dyn Fn(ComposerSubmission) -> bool>;
+type MessageActionHandler = Rc<dyn Fn(MessageAction, MessageItem)>;
 type SearchHandler = Rc<dyn Fn(String, usize, bool)>;
 type SidebarRefresh = Rc<dyn Fn() -> usize>;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ComposerMode {
+    #[default]
+    Normal,
+    Reply(i64),
+    Edit(i64),
+}
+
+#[derive(Clone, Debug)]
+pub struct ComposerSubmission {
+    pub text: String,
+    pub mode: ComposerMode,
+}
 
 pub struct MainView {
     pub widget: ToastOverlay,
@@ -41,8 +56,13 @@ pub struct MainView {
     chat_view: ChatView,
     message_entry: Entry,
     send_button: Button,
+    composer_mode: Rc<RefCell<ComposerMode>>,
+    saved_draft: Rc<RefCell<Option<String>>>,
+    composer_context: GtkBox,
+    composer_context_label: Label,
     chat_selected_handler: Rc<RefCell<Option<ChatSelectedHandler>>>,
     send_message_handler: Rc<RefCell<Option<SendMessageHandler>>>,
+    message_action_handler: Rc<RefCell<Option<MessageActionHandler>>>,
     search_handler: Rc<RefCell<Option<SearchHandler>>>,
 }
 
@@ -132,28 +152,96 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
     message_entry.set_sensitive(false);
     send_button.set_sensitive(false);
 
+    let composer_mode = Rc::new(RefCell::new(ComposerMode::Normal));
+    let saved_draft = Rc::new(RefCell::new(None));
+    let composer_context = GtkBox::new(Orientation::Horizontal, 8);
+    composer_context.add_css_class("composer-context");
+    composer_context.set_margin_top(6);
+    composer_context.set_margin_start(12);
+    composer_context.set_margin_end(12);
+    let composer_context_label = Label::new(None);
+    composer_context_label.set_xalign(0.0);
+    composer_context_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+    composer_context_label.set_hexpand(true);
+    let cancel_context_button = Button::builder()
+        .icon_name("window-close-symbolic")
+        .tooltip_text(gettext("Cancel"))
+        .build();
+    cancel_context_button.add_css_class("flat");
+    composer_context.append(&composer_context_label);
+    composer_context.append(&cancel_context_button);
+    composer_context.set_visible(false);
+
     let send_message_handler = Rc::new(RefCell::new(None::<SendMessageHandler>));
     let handler_for_button = send_message_handler.clone();
     let entry_for_button = message_entry.clone();
+    let mode_for_button = composer_mode.clone();
+    let context_for_button = composer_context.clone();
+    let context_label_for_button = composer_context_label.clone();
+    let button_for_button = send_button.clone();
+    let draft_for_button = saved_draft.clone();
     send_button.connect_clicked(move |_| {
-        submit_message(&entry_for_button, &handler_for_button);
+        submit_message(
+            &entry_for_button,
+            &mode_for_button,
+            &context_for_button,
+            &context_label_for_button,
+            &button_for_button,
+            &draft_for_button,
+            &handler_for_button,
+        );
     });
 
     let handler_for_entry = send_message_handler.clone();
     let entry_for_activate = message_entry.clone();
+    let mode_for_entry = composer_mode.clone();
+    let context_for_entry = composer_context.clone();
+    let context_label_for_entry = composer_context_label.clone();
+    let button_for_entry = send_button.clone();
+    let draft_for_entry = saved_draft.clone();
     message_entry.connect_activate(move |_| {
         if send_on_enter.get() {
-            submit_message(&entry_for_activate, &handler_for_entry);
+            submit_message(
+                &entry_for_activate,
+                &mode_for_entry,
+                &context_for_entry,
+                &context_label_for_entry,
+                &button_for_entry,
+                &draft_for_entry,
+                &handler_for_entry,
+            );
         }
+    });
+
+    let mode_for_cancel = composer_mode.clone();
+    let entry_for_cancel = message_entry.clone();
+    let context_for_cancel = composer_context.clone();
+    let context_label_for_cancel = composer_context_label.clone();
+    let button_for_cancel = send_button.clone();
+    let draft_for_cancel = saved_draft.clone();
+    cancel_context_button.connect_clicked(move |_| {
+        let restore_draft = matches!(*mode_for_cancel.borrow(), ComposerMode::Edit(_));
+        reset_composer(
+            &mode_for_cancel,
+            &entry_for_cancel,
+            &context_for_cancel,
+            &context_label_for_cancel,
+            &button_for_cancel,
+            &draft_for_cancel,
+            restore_draft,
+        );
     });
 
     input_box.append(&message_entry);
     input_box.append(&send_button);
+    let composer_box = GtkBox::new(Orientation::Vertical, 0);
+    composer_box.append(&composer_context);
+    composer_box.append(&input_box);
 
     let content_toolbar = ToolbarView::new();
     content_toolbar.add_top_bar(&content_header);
     content_toolbar.set_content(Some(&empty_status));
-    content_toolbar.add_bottom_bar(&input_box);
+    content_toolbar.add_bottom_bar(&composer_box);
     let chat_view = build_chat_view();
 
     let content_page = NavigationPage::builder()
@@ -184,6 +272,10 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
     let chat_view_for_selection = chat_view.clone();
     let message_entry_for_selection = message_entry.clone();
     let send_button_for_selection = send_button.clone();
+    let composer_mode_for_selection = composer_mode.clone();
+    let composer_context_for_selection = composer_context.clone();
+    let composer_context_label_for_selection = composer_context_label.clone();
+    let saved_draft_for_selection = saved_draft.clone();
     let handler_for_selection = chat_selected_handler.clone();
     chat_list.connect_row_selected(move |_, selected_row| {
         if updating_for_callback.get() {
@@ -195,6 +287,16 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
             content_toolbar_for_selection.set_content(Some(&empty_status_for_selection));
             message_entry_for_selection.set_sensitive(false);
             send_button_for_selection.set_sensitive(false);
+            message_entry_for_selection.set_text("");
+            reset_composer(
+                &composer_mode_for_selection,
+                &message_entry_for_selection,
+                &composer_context_for_selection,
+                &composer_context_label_for_selection,
+                &send_button_for_selection,
+                &saved_draft_for_selection,
+                false,
+            );
             chat_view_for_selection.clear();
             if let Some(handler) = handler_for_selection.borrow().as_ref() {
                 handler(None);
@@ -214,6 +316,16 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
             chat_view_for_selection.clear();
             message_entry_for_selection.set_sensitive(true);
             send_button_for_selection.set_sensitive(true);
+            message_entry_for_selection.set_text("");
+            reset_composer(
+                &composer_mode_for_selection,
+                &message_entry_for_selection,
+                &composer_context_for_selection,
+                &composer_context_label_for_selection,
+                &send_button_for_selection,
+                &saved_draft_for_selection,
+                false,
+            );
             if let Some(handler) = handler_for_selection.borrow().as_ref() {
                 handler(Some((chat_id, title)));
             }
@@ -225,6 +337,36 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
     let search_query = Rc::new(RefCell::new(String::new()));
     let local_result_count = Rc::new(Cell::new(0));
     let search_handler = Rc::new(RefCell::new(None::<SearchHandler>));
+    let message_action_handler = Rc::new(RefCell::new(None::<MessageActionHandler>));
+    let action_handler_for_view = message_action_handler.clone();
+    let chats_for_actions = chats.clone();
+    let widget_for_actions = toast_overlay.clone();
+    chat_view.set_message_action_handler(move |action, message| {
+        let Some(handler) = action_handler_for_view.borrow().clone() else {
+            return;
+        };
+        if action == MessageAction::Forward {
+            let parent = widget_for_actions
+                .root()
+                .and_then(|root| root.downcast::<gtk4::Window>().ok());
+            show_forward_dialog(
+                parent,
+                chats_for_actions.borrow().clone(),
+                move |destination| {
+                    handler(MessageAction::ForwardTo(destination), message.clone());
+                },
+            );
+        } else if action == MessageAction::Delete {
+            let parent = widget_for_actions
+                .root()
+                .and_then(|root| root.downcast::<gtk4::Window>().ok());
+            show_delete_dialog(parent, move |revoke| {
+                handler(MessageAction::DeleteFor(revoke), message.clone());
+            });
+        } else {
+            handler(action, message);
+        }
+    });
     let refresh_sidebar: SidebarRefresh = {
         let chats = chats.clone();
         let search_results = search_results.clone();
@@ -241,6 +383,10 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
         let empty_status = empty_status.clone();
         let message_entry = message_entry.clone();
         let send_button = send_button.clone();
+        let composer_mode = composer_mode.clone();
+        let saved_draft = saved_draft.clone();
+        let composer_context = composer_context.clone();
+        let composer_context_label = composer_context_label.clone();
         let chat_view = chat_view.clone();
         let handler = chat_selected_handler.clone();
         Rc::new(move || {
@@ -348,6 +494,16 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
                 content_toolbar.set_content(Some(&empty_status));
                 message_entry.set_sensitive(false);
                 send_button.set_sensitive(false);
+                message_entry.set_text("");
+                reset_composer(
+                    &composer_mode,
+                    &message_entry,
+                    &composer_context,
+                    &composer_context_label,
+                    &send_button,
+                    &saved_draft,
+                    false,
+                );
                 chat_view.clear();
             }
 
@@ -420,8 +576,13 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
         chat_view,
         message_entry,
         send_button,
+        composer_mode,
+        saved_draft,
+        composer_context,
+        composer_context_label,
         chat_selected_handler,
         send_message_handler,
+        message_action_handler,
         search_handler,
     }
 }
@@ -436,9 +597,58 @@ impl MainView {
 
     pub fn set_send_message_handler<F>(&self, handler: F)
     where
-        F: Fn(String) -> bool + 'static,
+        F: Fn(ComposerSubmission) -> bool + 'static,
     {
         *self.send_message_handler.borrow_mut() = Some(Rc::new(handler));
+    }
+
+    pub fn set_message_action_handler<F>(&self, handler: F)
+    where
+        F: Fn(MessageAction, MessageItem) + 'static,
+    {
+        *self.message_action_handler.borrow_mut() = Some(Rc::new(handler));
+    }
+
+    pub fn begin_reply(&self, message: &MessageItem) {
+        if matches!(*self.composer_mode.borrow(), ComposerMode::Edit(_)) {
+            reset_composer(
+                &self.composer_mode,
+                &self.message_entry,
+                &self.composer_context,
+                &self.composer_context_label,
+                &self.send_button,
+                &self.saved_draft,
+                true,
+            );
+        }
+        *self.composer_mode.borrow_mut() = ComposerMode::Reply(message.id);
+        let excerpt = message
+            .caption
+            .as_deref()
+            .unwrap_or(&message.text)
+            .chars()
+            .take(80)
+            .collect::<String>();
+        self.composer_context_label.set_text(&gettext_format(
+            "Replying to {sender}: {text}",
+            &[("sender", &message.sender_name), ("text", &excerpt)],
+        ));
+        self.composer_context.set_visible(true);
+        self.message_entry.grab_focus();
+    }
+
+    pub fn begin_edit(&self, message: &MessageItem) {
+        if !matches!(*self.composer_mode.borrow(), ComposerMode::Edit(_)) {
+            *self.saved_draft.borrow_mut() = Some(self.message_entry.text().to_string());
+        }
+        *self.composer_mode.borrow_mut() = ComposerMode::Edit(message.id);
+        self.message_entry.set_text(&message.text);
+        self.composer_context_label.set_text(&gettext_format(
+            "Editing message {id}",
+            &[("id", &message.id.to_string())],
+        ));
+        self.composer_context.set_visible(true);
+        self.message_entry.grab_focus();
     }
 
     pub fn set_search_handler<F>(&self, handler: F)
@@ -516,6 +726,16 @@ impl MainView {
         self.content_toolbar.set_content(Some(&self.empty_status));
         self.message_entry.set_sensitive(false);
         self.send_button.set_sensitive(false);
+        self.message_entry.set_text("");
+        reset_composer(
+            &self.composer_mode,
+            &self.message_entry,
+            &self.composer_context,
+            &self.composer_context_label,
+            &self.send_button,
+            &self.saved_draft,
+            false,
+        );
         self.chat_view.clear();
         self.updating_selection.set(false);
         if let Some(handler) = self.chat_selected_handler.borrow().as_ref() {
@@ -524,14 +744,226 @@ impl MainView {
     }
 }
 
-fn submit_message(entry: &Entry, handler: &Rc<RefCell<Option<SendMessageHandler>>>) {
+fn submit_message(
+    entry: &Entry,
+    mode: &Rc<RefCell<ComposerMode>>,
+    context: &GtkBox,
+    context_label: &Label,
+    button: &Button,
+    saved_draft: &Rc<RefCell<Option<String>>>,
+    handler: &Rc<RefCell<Option<SendMessageHandler>>>,
+) {
     let text = entry.text().to_string();
     if text.trim().is_empty() {
         return;
     }
+    let submission = ComposerSubmission {
+        text,
+        mode: *mode.borrow(),
+    };
     let send = handler.borrow().clone();
-    if send.is_some_and(|send| send(text)) {
-        entry.set_text("");
+    if send.is_some_and(|send| send(submission.clone())) {
+        if matches!(submission.mode, ComposerMode::Edit(_)) {
+            reset_composer(
+                mode,
+                entry,
+                context,
+                context_label,
+                button,
+                saved_draft,
+                true,
+            );
+        } else {
+            entry.set_text("");
+            reset_composer(
+                mode,
+                entry,
+                context,
+                context_label,
+                button,
+                saved_draft,
+                false,
+            );
+        }
         entry.grab_focus();
     }
+}
+
+fn reset_composer(
+    mode: &Rc<RefCell<ComposerMode>>,
+    entry: &Entry,
+    context: &GtkBox,
+    context_label: &Label,
+    button: &Button,
+    saved_draft: &Rc<RefCell<Option<String>>>,
+    restore_draft: bool,
+) {
+    *mode.borrow_mut() = ComposerMode::Normal;
+    context.set_visible(false);
+    context_label.set_text("");
+    button.set_icon_name("mail-send-symbolic");
+    button.set_tooltip_text(Some(&gettext("Send")));
+    entry.set_placeholder_text(Some(&gettext("Write a message...")));
+    if restore_draft {
+        if let Some(draft) = saved_draft.borrow_mut().take() {
+            entry.set_text(&draft);
+        }
+    } else {
+        saved_draft.borrow_mut().take();
+    }
+}
+
+fn show_forward_dialog(
+    parent: Option<gtk4::Window>,
+    chats: Vec<ChatItem>,
+    on_select: impl Fn(i64) + 'static,
+) {
+    let dialog = gtk4::Dialog::builder()
+        .title(gettext("Forward to"))
+        .modal(true)
+        .default_width(360)
+        .default_height(480)
+        .build();
+    if let Some(parent) = parent.as_ref() {
+        dialog.set_transient_for(Some(parent));
+    }
+    dialog.add_button(&gettext("Cancel"), gtk4::ResponseType::Cancel);
+    let forward_button = dialog.add_button(&gettext("Forward"), gtk4::ResponseType::Accept);
+    forward_button.set_sensitive(false);
+    let content = dialog.content_area();
+    let search = SearchEntry::new();
+    search.set_placeholder_text(Some(&gettext("Search conversations...")));
+    search.set_margin_top(8);
+    search.set_margin_start(8);
+    search.set_margin_end(8);
+    let list = ListBox::new();
+    list.set_selection_mode(SelectionMode::Single);
+    let empty_label = Label::new(Some(&gettext("No conversations found.")));
+    empty_label.add_css_class("dim-label");
+    list.set_placeholder(Some(&empty_label));
+    let scroll = ScrolledWindow::builder()
+        .hscrollbar_policy(PolicyType::Never)
+        .vexpand(true)
+        .child(&list)
+        .build();
+    let body = GtkBox::new(Orientation::Vertical, 8);
+    body.append(&search);
+    body.append(&scroll);
+    content.append(&body);
+
+    let chats = Rc::new(chats);
+    let refresh = {
+        let chats = chats.clone();
+        let list = list.clone();
+        Rc::new(move |query: &str| {
+            while let Some(row) = list.first_child() {
+                list.remove(&row);
+            }
+            let query = query.trim().trim_start_matches('@').to_lowercase();
+            for chat in chats
+                .iter()
+                .filter(|chat| query.is_empty() || chat.matches_search(&query))
+            {
+                let label_text = if chat.username.is_empty() {
+                    chat.title.clone()
+                } else {
+                    format!(
+                        "{} · @{}",
+                        chat.title,
+                        chat.username.trim_start_matches('@')
+                    )
+                };
+                let label = Label::new(Some(&label_text));
+                label.set_xalign(0.0);
+                label.set_margin_top(8);
+                label.set_margin_bottom(8);
+                label.set_margin_start(12);
+                label.set_margin_end(12);
+                let row = ListBoxRow::new();
+                row.set_widget_name(&chat.id.to_string());
+                row.set_child(Some(&label));
+                list.append(&row);
+            }
+        })
+    };
+    refresh("");
+    let refresh_for_search = refresh.clone();
+    search.connect_search_changed(move |entry| {
+        refresh_for_search(&entry.text());
+    });
+
+    let on_select = Rc::new(on_select);
+    let forward_button_for_selection = forward_button.clone();
+    list.connect_row_selected(move |_, row| {
+        forward_button_for_selection.set_sensitive(row.is_some());
+    });
+    let dialog_for_activate = dialog.clone();
+    let on_select_for_activate = on_select.clone();
+    list.connect_row_activated(move |_, row| {
+        if let Ok(chat_id) = row.widget_name().parse::<i64>() {
+            on_select_for_activate(chat_id);
+            dialog_for_activate.close();
+        }
+    });
+    let list_for_response = list.clone();
+    dialog.connect_response(move |dialog, response| {
+        if response == gtk4::ResponseType::Accept {
+            if let Some(row) = list_for_response.selected_row() {
+                if let Ok(chat_id) = row.widget_name().parse::<i64>() {
+                    on_select(chat_id);
+                }
+            }
+        }
+        dialog.close();
+    });
+    dialog.present();
+}
+
+fn show_delete_dialog(parent: Option<gtk4::Window>, on_select: impl Fn(bool) + 'static) {
+    let dialog = gtk4::Dialog::builder()
+        .title(gettext("Delete message"))
+        .modal(true)
+        .default_width(360)
+        .build();
+    if let Some(parent) = parent.as_ref() {
+        dialog.set_transient_for(Some(parent));
+    }
+    dialog.add_button(&gettext("Cancel"), gtk4::ResponseType::Cancel);
+    dialog.connect_response(|dialog, _| dialog.close());
+
+    let content = dialog.content_area();
+    let description = Label::new(Some(&gettext(
+        "Choose whether to delete this message only for you or for everyone.",
+    )));
+    description.set_wrap(true);
+    description.set_margin_top(12);
+    description.set_margin_start(12);
+    description.set_margin_end(12);
+    let actions = GtkBox::new(Orientation::Vertical, 8);
+    actions.set_margin_top(12);
+    actions.set_margin_bottom(12);
+    actions.set_margin_start(12);
+    actions.set_margin_end(12);
+    let delete_for_me = Button::with_label(&gettext("Only for me"));
+    let delete_for_everyone = Button::with_label(&gettext("For everyone"));
+    delete_for_me.add_css_class("destructive-action");
+    delete_for_everyone.add_css_class("destructive-action");
+    actions.append(&delete_for_me);
+    actions.append(&delete_for_everyone);
+    content.append(&description);
+    content.append(&actions);
+
+    let dialog_for_me = dialog.clone();
+    let dialog_for_everyone = dialog.clone();
+    let on_select_for_me = Rc::new(on_select);
+    let on_select_for_everyone = on_select_for_me.clone();
+    delete_for_me.connect_clicked(move |_| {
+        on_select_for_me(false);
+        dialog_for_me.close();
+    });
+    delete_for_everyone.connect_clicked(move |_| {
+        on_select_for_everyone(true);
+        dialog_for_everyone.close();
+    });
+    dialog.present();
 }
