@@ -9,6 +9,7 @@ use crate::i18n::gettext;
 pub enum MessageStatus {
     Sending,
     Sent,
+    Read,
     Failed,
 }
 
@@ -20,6 +21,7 @@ pub struct MessageItem {
     pub sender_user_id: Option<i64>,
     pub is_outgoing: bool,
     pub text: String,
+    pub is_edited: bool,
     pub timestamp: i32,
     pub status: MessageStatus,
 }
@@ -71,6 +73,10 @@ impl MessageItem {
             sender_user_id,
             is_outgoing,
             text: message_text(message.get("content")),
+            is_edited: message
+                .get("edit_date")
+                .and_then(Value::as_i64)
+                .is_some_and(|date| date > 0),
             timestamp,
             status,
         })
@@ -86,7 +92,7 @@ impl MessageItem {
 
 #[derive(Default)]
 pub struct MessageStore {
-    messages: HashMap<i64, MessageItem>,
+    messages: HashMap<(i64, i64), MessageItem>,
 }
 
 impl MessageStore {
@@ -95,24 +101,54 @@ impl MessageStore {
     }
 
     pub fn upsert(&mut self, message: MessageItem) {
-        self.messages.insert(message.id, message);
+        self.messages.insert((message.chat_id, message.id), message);
     }
 
-    pub fn replace(&mut self, old_id: i64, message: MessageItem) {
-        self.messages.remove(&old_id);
-        self.messages.insert(message.id, message);
+    pub fn replace(&mut self, chat_id: i64, old_id: i64, message: MessageItem) {
+        self.messages.remove(&(chat_id, old_id));
+        self.messages.insert((message.chat_id, message.id), message);
     }
 
-    pub fn mark_failed(&mut self, message_id: i64) {
-        if let Some(message) = self.messages.get_mut(&message_id) {
+    pub fn mark_failed(&mut self, chat_id: i64, message_id: i64) {
+        if let Some(message) = self.messages.get_mut(&(chat_id, message_id)) {
             message.status = MessageStatus::Failed;
         }
     }
 
-    pub fn remove(&mut self, message_ids: &[i64]) {
+    pub fn remove(&mut self, chat_id: i64, message_ids: &[i64]) {
         for message_id in message_ids {
-            self.messages.remove(message_id);
+            self.messages.remove(&(chat_id, *message_id));
         }
+    }
+
+    pub fn update_content(
+        &mut self,
+        chat_id: i64,
+        message_id: i64,
+        content: &Value,
+    ) -> Option<MessageItem> {
+        let message = self.messages.get_mut(&(chat_id, message_id))?;
+        message.text = message_text(Some(content));
+        message.is_edited = true;
+        Some(message.clone())
+    }
+
+    pub fn mark_read_through(
+        &mut self,
+        chat_id: i64,
+        last_read_message_id: i64,
+    ) -> Vec<MessageItem> {
+        let mut changed = Vec::new();
+        for message in self.messages.values_mut().filter(|message| {
+            message.chat_id == chat_id
+                && message.is_outgoing
+                && message.id <= last_read_message_id
+                && message.status == MessageStatus::Sent
+        }) {
+            message.status = MessageStatus::Read;
+            changed.push(message.clone());
+        }
+        changed
     }
 
     pub fn update_sender_name(&mut self, user_id: i64, sender_name: &str) {
@@ -236,7 +272,7 @@ mod tests {
             vec![1, 2]
         );
 
-        store.replace(1, message(100, 10));
+        store.replace(5, 1, message(100, 10));
         assert_eq!(
             store
                 .ordered()
@@ -245,8 +281,76 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![100, 2]
         );
-        store.remove(&[100]);
+        store.remove(5, &[100]);
         assert_eq!(store.ordered().len(), 1);
+    }
+
+    #[test]
+    fn edits_and_marks_messages_by_chat_and_message_id() {
+        let outgoing = |chat_id| {
+            MessageItem::from_tdlib(
+                &json!({
+                    "id": 7,
+                    "chat_id": chat_id,
+                    "is_outgoing": true,
+                    "date": 10,
+                    "content": {
+                        "@type": "messageText",
+                        "text": {"text": "Original"}
+                    }
+                }),
+                None,
+                "Contact",
+            )
+            .expect("message should parse")
+        };
+        let mut store = MessageStore::default();
+        store.upsert(outgoing(5));
+        store.upsert(outgoing(6));
+
+        let edited = store
+            .update_content(
+                5,
+                7,
+                &json!({
+                    "@type": "messageText",
+                    "text": {"text": "Updated"}
+                }),
+            )
+            .expect("message in chat 5 should be edited");
+        assert_eq!(edited.text, "Updated");
+        assert!(edited.is_edited);
+        assert_eq!(
+            store
+                .ordered()
+                .into_iter()
+                .find(|message| message.chat_id == 6 && message.id == 7)
+                .expect("other chat message")
+                .text,
+            "Original"
+        );
+
+        let read = store.mark_read_through(5, 7);
+        assert_eq!(read.len(), 1);
+        assert_eq!(read[0].status, MessageStatus::Read);
+        assert_eq!(
+            store
+                .ordered()
+                .into_iter()
+                .find(|message| message.chat_id == 6 && message.id == 7)
+                .expect("other chat message")
+                .status,
+            MessageStatus::Sent
+        );
+        store.remove(5, &[7]);
+        assert_eq!(
+            store
+                .ordered()
+                .iter()
+                .map(|message| message.chat_id)
+                .collect::<Vec<_>>(),
+            vec![6]
+        );
     }
 
     #[test]

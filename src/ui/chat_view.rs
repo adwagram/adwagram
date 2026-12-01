@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gtk4::prelude::*;
@@ -13,9 +14,18 @@ use crate::telegram::messages::{MessageItem, MessageStatus};
 type LoadOlderHandler = Rc<dyn Fn()>;
 
 #[derive(Clone)]
+struct MessageRow {
+    widget: ListBoxRow,
+    text: Label,
+    edited: Label,
+    status: Option<Label>,
+}
+
+#[derive(Clone)]
 pub struct ChatView {
     pub widget: ScrolledWindow,
     message_list: ListBox,
+    message_rows: Rc<RefCell<HashMap<(i64, i64), MessageRow>>>,
     load_older_handler: Rc<RefCell<Option<LoadOlderHandler>>>,
     suppress_scroll_handler: Rc<Cell<usize>>,
 }
@@ -61,6 +71,7 @@ pub fn build_chat_view() -> ChatView {
     ChatView {
         widget,
         message_list,
+        message_rows: Rc::new(RefCell::new(HashMap::new())),
         load_older_handler,
         suppress_scroll_handler,
     }
@@ -93,7 +104,7 @@ impl ChatView {
             .set(self.suppress_scroll_handler.get().saturating_add(1));
         self.clear_rows();
         for message in messages {
-            self.message_list.append(&build_message_bubble(message));
+            self.append_message(message);
         }
         let suppress = self.suppress_scroll_handler.clone();
         glib::idle_add_local_once(move || {
@@ -115,7 +126,7 @@ impl ChatView {
             .set(self.suppress_scroll_handler.get().saturating_add(1));
         self.clear_rows();
         for message in messages {
-            self.message_list.append(&build_message_bubble(message));
+            self.append_message(message);
         }
         let suppress = self.suppress_scroll_handler.clone();
         glib::idle_add_local_once(move || {
@@ -128,6 +139,76 @@ impl ChatView {
         while let Some(row) = self.message_list.first_child() {
             self.message_list.remove(&row);
         }
+        self.message_rows.borrow_mut().clear();
+    }
+
+    fn append_message(&self, message: &MessageItem) {
+        let row = build_message_bubble(message);
+        self.message_list.append(&row.widget);
+        self.message_rows
+            .borrow_mut()
+            .insert((message.chat_id, message.id), row);
+    }
+
+    pub fn update_message(&self, message: &MessageItem) -> bool {
+        let Some(row) = self
+            .message_rows
+            .borrow()
+            .get(&(message.chat_id, message.id))
+            .cloned()
+        else {
+            return false;
+        };
+        let adjustment = self.widget.vadjustment();
+        let previous_value = adjustment.value();
+        let previous_upper = adjustment.upper();
+        let previous_bottom = (previous_upper - adjustment.page_size()).max(adjustment.lower());
+        let was_at_bottom = previous_bottom - previous_value <= 32.0;
+        self.suppress_scroll_handler
+            .set(self.suppress_scroll_handler.get().saturating_add(1));
+        row.text.set_text(&message.text);
+        row.edited.set_visible(message.is_edited);
+        if let Some(status) = &row.status {
+            status.set_text(&status_text(message.status));
+        }
+        let suppress = self.suppress_scroll_handler.clone();
+        glib::idle_add_local_once(move || {
+            if was_at_bottom {
+                let bottom = (adjustment.upper() - adjustment.page_size()).max(adjustment.lower());
+                adjustment.set_value(bottom);
+            } else {
+                restore_scroll_position(&adjustment, previous_value, previous_upper);
+            }
+            suppress.set(suppress.get().saturating_sub(1));
+        });
+        true
+    }
+
+    pub fn remove_messages(&self, chat_id: i64, message_ids: &[i64]) {
+        let adjustment = self.widget.vadjustment();
+        let previous_value = adjustment.value();
+        let previous_upper = adjustment.upper();
+        self.suppress_scroll_handler
+            .set(self.suppress_scroll_handler.get().saturating_add(1));
+        let mut rows = self.message_rows.borrow_mut();
+        let mut removed_any = false;
+        for message_id in message_ids {
+            if let Some(row) = rows.remove(&(chat_id, *message_id)) {
+                self.message_list.remove(&row.widget);
+                removed_any = true;
+            }
+        }
+        drop(rows);
+        if !removed_any {
+            self.suppress_scroll_handler
+                .set(self.suppress_scroll_handler.get().saturating_sub(1));
+            return;
+        }
+        let suppress = self.suppress_scroll_handler.clone();
+        glib::idle_add_local_once(move || {
+            restore_scroll_position(&adjustment, previous_value, previous_upper);
+            suppress.set(suppress.get().saturating_sub(1));
+        });
     }
 }
 
@@ -143,7 +224,7 @@ fn restore_scroll_position(
     adjustment.set_value((previous_value + added_height).clamp(lower, max_value));
 }
 
-pub fn build_message_bubble(message: &MessageItem) -> ListBoxRow {
+fn build_message_bubble(message: &MessageItem) -> MessageRow {
     let row = ListBoxRow::new();
     row.set_selectable(false);
     row.set_activatable(false);
@@ -187,15 +268,17 @@ pub fn build_message_bubble(message: &MessageItem) -> ListBoxRow {
     let metadata = GtkBox::new(Orientation::Horizontal, 6);
     metadata.set_halign(Align::End);
     metadata.add_css_class("message-metadata");
-    if message.is_outgoing {
-        let status = Label::new(Some(&match message.status {
-            MessageStatus::Sending => gettext("Sending"),
-            MessageStatus::Sent => gettext("Sent"),
-            MessageStatus::Failed => gettext("Failed"),
-        }));
+    let edited = Label::new(Some(&gettext("Edited")));
+    edited.add_css_class("caption");
+    edited.set_visible(message.is_edited);
+    metadata.append(&edited);
+
+    let status = message.is_outgoing.then(|| {
+        let status = Label::new(Some(&status_text(message.status)));
         status.add_css_class("caption");
         metadata.append(&status);
-    }
+        status
+    });
     let time = Label::new(Some(&message.formatted_time()));
     time.add_css_class("caption");
     metadata.append(&time);
@@ -214,5 +297,19 @@ pub fn build_message_bubble(message: &MessageItem) -> ListBoxRow {
     }
 
     row.set_child(Some(&alignment));
-    row
+    MessageRow {
+        widget: row,
+        text,
+        edited,
+        status,
+    }
+}
+
+fn status_text(status: MessageStatus) -> String {
+    match status {
+        MessageStatus::Sending => gettext("Sending"),
+        MessageStatus::Sent => gettext("Sent"),
+        MessageStatus::Read => gettext("Read"),
+        MessageStatus::Failed => gettext("Failed"),
+    }
 }

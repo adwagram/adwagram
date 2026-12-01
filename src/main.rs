@@ -436,6 +436,7 @@ fn process_update(state: &Rc<ApplicationState>, account_id: &str, update: Value)
             | Some("updateChatLastMessage")
             | Some("updateChatTitle")
             | Some("updateChatReadInbox")
+            | Some("updateChatReadOutbox")
             | Some("updateUser")
     );
     let initial_snapshot_order = update
@@ -501,6 +502,9 @@ fn process_update(state: &Rc<ApplicationState>, account_id: &str, update: Value)
                 chats.len()
             );
         }
+    }
+    if update_type == Some("updateChatReadOutbox") {
+        process_outbox_read_update(state, account_id, &update);
     }
 
     if update.get("@extra").and_then(Value::as_str) == Some("adwagram-me") {
@@ -1203,7 +1207,8 @@ fn chat_id_from_update(update: &Value) -> Option<i64> {
             "updateChatPosition"
             | "updateChatLastMessage"
             | "updateChatTitle"
-            | "updateChatReadInbox",
+            | "updateChatReadInbox"
+            | "updateChatReadOutbox",
         ) => update.get("chat_id").and_then(Value::as_i64),
         _ => None,
     }
@@ -1250,6 +1255,7 @@ fn process_message_update(state: &Rc<ApplicationState>, account_id: &str, update
         }
         Some("updateMessageSendFailed") => process_message_send_failed(state, account_id, update),
         Some("updateDeleteMessages") => process_deleted_messages(state, account_id, update),
+        Some("updateMessageContent") => process_message_content_update(state, account_id, update),
         _ => {}
     }
 }
@@ -1296,6 +1302,70 @@ fn process_user_response(state: &Rc<ApplicationState>, account_id: &str, update:
     if let Some(chat_id) = chat_id {
         if state.active_account_id.borrow().as_str() == account_id {
             state.main_view.set_messages(chat_id, &messages);
+        }
+    }
+}
+
+fn process_message_content_update(state: &Rc<ApplicationState>, account_id: &str, update: &Value) {
+    let (Some(chat_id), Some(message_id), Some(content)) = (
+        update.get("chat_id").and_then(Value::as_i64),
+        update.get("message_id").and_then(Value::as_i64),
+        update.get("new_content"),
+    ) else {
+        return;
+    };
+    let (message, is_open_chat, updated_chats) = {
+        let mut sessions = state.sessions.borrow_mut();
+        let Some(session) = sessions.get_mut(account_id) else {
+            return;
+        };
+        let message = session
+            .message_store
+            .update_content(chat_id, message_id, content);
+        let preview_updated = session
+            .chat_store
+            .update_last_message_content(chat_id, message_id, content);
+        (
+            message,
+            session.open_chat_id == Some(chat_id),
+            preview_updated.then(|| session.chat_store.ordered_chats()),
+        )
+    };
+
+    if state.active_account_id.borrow().as_str() != account_id {
+        return;
+    }
+    if is_open_chat {
+        if let Some(message) = message.as_ref() {
+            state.main_view.update_message(message);
+        }
+    }
+    if let Some(chats) = updated_chats {
+        state.main_view.set_chats(&chats);
+        refresh_search_results(state, account_id);
+    }
+}
+
+fn process_outbox_read_update(state: &Rc<ApplicationState>, account_id: &str, update: &Value) {
+    let Some(chat_id) = update.get("chat_id").and_then(Value::as_i64) else {
+        return;
+    };
+    let changed_messages = {
+        let mut sessions = state.sessions.borrow_mut();
+        let Some(session) = sessions.get_mut(account_id) else {
+            return;
+        };
+        let last_read_message_id = session
+            .chat_store
+            .last_read_outbox_message_id(chat_id)
+            .unwrap_or_default();
+        session
+            .message_store
+            .mark_read_through(chat_id, last_read_message_id)
+    };
+    if state.active_account_id.borrow().as_str() == account_id {
+        for message in &changed_messages {
+            state.main_view.update_message(message);
         }
     }
 }
@@ -1498,7 +1568,7 @@ fn process_message_send_succeeded(state: &Rc<ApplicationState>, account_id: &str
         let Some((message, requested_user)) = prepare_message(session, message) else {
             return;
         };
-        session.message_store.replace(old_id, message);
+        session.message_store.replace(chat_id, old_id, message);
         (requested_user, session.message_store.ordered())
     };
     if let Some(user_id) = requested_user {
@@ -1532,10 +1602,10 @@ fn process_message_send_failed(state: &Rc<ApplicationState>, account_id: &str, u
             if message.id == old_id {
                 session.message_store.upsert(message);
             } else {
-                session.message_store.replace(old_id, message);
+                session.message_store.replace(chat_id, old_id, message);
             }
         } else {
-            session.message_store.mark_failed(old_id);
+            session.message_store.mark_failed(chat_id, old_id);
         }
         session.message_store.ordered()
     };
@@ -1554,20 +1624,67 @@ fn process_deleted_messages(state: &Rc<ApplicationState>, account_id: &str, upda
     ) else {
         return;
     };
-    let messages = {
+    let (deleted_message_ids, is_open_chat, last_message_deleted, updated_chats) = {
         let mut sessions = state.sessions.borrow_mut();
         let Some(session) = sessions.get_mut(account_id) else {
             return;
         };
-        if session.open_chat_id != Some(chat_id) {
+        let deleted_message_ids: Vec<_> = message_ids.iter().filter_map(Value::as_i64).collect();
+        if deleted_message_ids.is_empty() {
             return;
         }
-        let message_ids: Vec<_> = message_ids.iter().filter_map(Value::as_i64).collect();
-        session.message_store.remove(&message_ids);
-        session.message_store.ordered()
+        let last_message_deleted = session
+            .chat_store
+            .clear_last_message_if_deleted(chat_id, &deleted_message_ids);
+        let is_open_chat = session.open_chat_id == Some(chat_id);
+        let messages = if is_open_chat {
+            session.message_store.remove(chat_id, &deleted_message_ids);
+            session.message_store.ordered()
+        } else {
+            Vec::new()
+        };
+        if last_message_deleted {
+            if let Some(last_message) = messages.last() {
+                session.chat_store.update_last_message_preview(
+                    chat_id,
+                    last_message.id,
+                    &last_message.text,
+                );
+            }
+        }
+        (
+            deleted_message_ids,
+            is_open_chat,
+            last_message_deleted,
+            last_message_deleted.then(|| session.chat_store.ordered_chats()),
+        )
     };
     if state.active_account_id.borrow().as_str() == account_id {
-        state.main_view.set_messages(chat_id, &messages);
+        if is_open_chat {
+            state
+                .main_view
+                .remove_messages(chat_id, &deleted_message_ids);
+        }
+        if let Some(chats) = updated_chats {
+            state.main_view.set_chats(&chats);
+            refresh_search_results(state, account_id);
+        }
+    }
+    if last_message_deleted {
+        let client = state
+            .sessions
+            .borrow()
+            .get(account_id)
+            .and_then(|session| session.client.clone());
+        if let Some(client) = client {
+            if let Err(error) = client.send(json!({
+                "@type": "getChat",
+                "@extra": format!("adwagram-delete-refresh:{chat_id}"),
+                "chat_id": chat_id
+            })) {
+                eprintln!("Impossibile aggiornare l'anteprima della chat eliminata: {error}");
+            }
+        }
     }
 }
 
@@ -1594,7 +1711,18 @@ fn prepare_message(
             }
         })
         .unwrap_or_else(|| gettext("Unknown sender"));
-    let message = MessageItem::from_tdlib(raw_message, resolved_name.as_deref(), &fallback_name)?;
+    let mut message =
+        MessageItem::from_tdlib(raw_message, resolved_name.as_deref(), &fallback_name)?;
+    let last_read_outbox_message_id = session
+        .chat_store
+        .last_read_outbox_message_id(chat_id)
+        .unwrap_or_default();
+    if message.is_outgoing
+        && message.id <= last_read_outbox_message_id
+        && message.status == MessageStatus::Sent
+    {
+        message.status = MessageStatus::Read;
+    }
     let requested_user = message.sender_user_id.filter(|user_id| {
         !session.user_names.contains_key(user_id) && session.requested_user_ids.insert(*user_id)
     });

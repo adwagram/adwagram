@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: AdwaGram 0.1.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-01 13:00+0100\n"
+"POT-Creation-Date: 2026-12-01 13:08+0100\n"
 "PO-Revision-Date: 2026-12-01 11:15+0100\n"
 "Last-Translator: AdwaGram contributors\n"
 "Language-Team: Italian\n"
@@ -25,35 +25,35 @@ msgstr "Collaboratori di AdwaGram"
 msgid "Could not initialize TDLib: {error}"
 msgstr "Impossibile inizializzare TDLib: {error}"
 
-#: src/main.rs:558 src/main.rs:1814
+#: src/main.rs:562 src/main.rs:1942
 msgid "Disconnecting from Telegram…"
 msgstr "Disconnessione da Telegram…"
 
-#: src/main.rs:561
+#: src/main.rs:565
 msgid "Closing the Telegram session…"
 msgstr "Chiusura della sessione Telegram…"
 
-#: src/main.rs:612
+#: src/main.rs:616
 msgid "Unexpected TDLib error"
 msgstr "Errore TDLib imprevisto"
 
-#: src/main.rs:830
+#: src/main.rs:834
 msgid "Waiting for a network connection"
 msgstr "In attesa di una connessione di rete"
 
-#: src/main.rs:836
+#: src/main.rs:840
 msgid "Connection to Telegram restored"
 msgstr "Connessione a Telegram ripristinata"
 
-#: src/main.rs:1319
+#: src/main.rs:1389
 msgid "Could not load chat history"
 msgstr "Impossibile caricare la cronologia della chat"
 
-#: src/main.rs:1591 src/main.rs:1596
+#: src/main.rs:1708 src/main.rs:1713
 msgid "Unknown sender"
 msgstr "Mittente sconosciuto"
 
-#: src/main.rs:1684
+#: src/main.rs:1812
 msgid ""
 "Telegram rejected this login attempt with UPDATE_APP_TO_LOGIN (406). It "
 "requires a client update before login can continue."
@@ -61,29 +61,29 @@ msgstr ""
 "Telegram ha rifiutato questo tentativo di accesso con UPDATE_APP_TO_LOGIN "
 "(406). Richiede un aggiornamento del client prima di poter continuare."
 
-#: src/main.rs:1692
+#: src/main.rs:1820
 #, rust-format
 msgid "Telegram error {code}: {message}"
 msgstr "Errore Telegram {code}: {message}"
 
-#: src/main.rs:1696
+#: src/main.rs:1824
 #, rust-format
 msgid "Telegram error: {message}"
 msgstr "Errore Telegram: {message}"
 
-#: src/main.rs:1750
+#: src/main.rs:1878
 msgid "This account is currently disconnecting."
 msgstr "Questo account è in fase di disconnessione."
 
-#: src/main.rs:1793
+#: src/main.rs:1921
 msgid "This account cannot be disconnected right now."
 msgstr "Impossibile disconnettere questo account al momento."
 
-#: src/main.rs:1804
+#: src/main.rs:1932
 msgid "Could not start account disconnection."
 msgstr "Impossibile avviare la disconnessione dell'account."
 
-#: src/main.rs:1836
+#: src/main.rs:1964
 #, rust-format
 msgid ""
 "The account was logged out, but its profile could not be removed: {error}"
@@ -91,7 +91,7 @@ msgstr ""
 "L'account è stato disconnesso, ma non è stato possibile rimuovere il "
 "profilo: {error}"
 
-#: src/main.rs:1954
+#: src/main.rs:2082
 msgid "Could not start AdwaGram"
 msgstr "Impossibile avviare AdwaGram"
 
@@ -189,96 +189,105 @@ msgstr "Il runtime TDLib non è disponibile: {error}"
 msgid "TDLib channel is unavailable: {error}"
 msgstr "Il canale TDLib non è disponibile: {error}"
 
-#: src/telegram/models.rs:43 src/telegram/models.rs:69
-#: src/telegram/models.rs:165
+#: src/telegram/models.rs:46 src/telegram/models.rs:84
+#: src/telegram/models.rs:183
 msgid "Untitled chat"
 msgstr "Chat senza titolo"
 
-#: src/telegram/models.rs:74 src/telegram/models.rs:369
+#: src/telegram/models.rs:89 src/telegram/models.rs:293
+#: src/telegram/models.rs:461 src/telegram/models.rs:468
 msgid "No messages yet"
 msgstr "Nessun messaggio"
 
-#: src/telegram/models.rs:386 src/telegram/messages.rs:157
+#: src/telegram/models.rs:485 src/telegram/messages.rs:193
 msgid "Animation"
 msgstr "Animazione"
 
-#: src/telegram/models.rs:387 src/telegram/messages.rs:158
+#: src/telegram/models.rs:486 src/telegram/messages.rs:194
 msgid "Audio"
 msgstr "Audio"
 
-#: src/telegram/models.rs:388 src/telegram/messages.rs:159
+#: src/telegram/models.rs:487 src/telegram/messages.rs:195
 msgid "Call"
 msgstr "Chiamata"
 
-#: src/telegram/models.rs:389 src/telegram/messages.rs:160
+#: src/telegram/models.rs:488 src/telegram/messages.rs:196
 msgid "Contact"
 msgstr "Contatto"
 
-#: src/telegram/models.rs:390 src/telegram/messages.rs:161
+#: src/telegram/models.rs:489 src/telegram/messages.rs:197
 msgid "Dice"
 msgstr "Dado"
 
-#: src/telegram/models.rs:391 src/telegram/messages.rs:162
+#: src/telegram/models.rs:490 src/telegram/messages.rs:198
 msgid "File"
 msgstr "File"
 
-#: src/telegram/models.rs:392 src/telegram/messages.rs:163
+#: src/telegram/models.rs:491 src/telegram/messages.rs:199
 msgid "Game"
 msgstr "Gioco"
 
-#: src/telegram/models.rs:393 src/telegram/messages.rs:164
+#: src/telegram/models.rs:492 src/telegram/messages.rs:200
 msgid "Location"
 msgstr "Posizione"
 
-#: src/telegram/models.rs:394 src/telegram/messages.rs:165
+#: src/telegram/models.rs:493 src/telegram/messages.rs:201
 msgid "Photo"
 msgstr "Foto"
 
-#: src/telegram/models.rs:395 src/telegram/messages.rs:166
+#: src/telegram/models.rs:494 src/telegram/messages.rs:202
 msgid "Poll"
 msgstr "Sondaggio"
 
-#: src/telegram/models.rs:396 src/telegram/messages.rs:167
+#: src/telegram/models.rs:495 src/telegram/messages.rs:203
 msgid "Sticker"
 msgstr "Adesivo"
 
-#: src/telegram/models.rs:397 src/telegram/messages.rs:168
+#: src/telegram/models.rs:496 src/telegram/messages.rs:204
 msgid "Venue"
 msgstr "Luogo"
 
-#: src/telegram/models.rs:398 src/telegram/messages.rs:169
+#: src/telegram/models.rs:497 src/telegram/messages.rs:205
 msgid "Video"
 msgstr "Video"
 
-#: src/telegram/models.rs:399 src/telegram/messages.rs:170
+#: src/telegram/models.rs:498 src/telegram/messages.rs:206
 msgid "Video message"
 msgstr "Videomessaggio"
 
-#: src/telegram/models.rs:400 src/telegram/messages.rs:171
+#: src/telegram/models.rs:499 src/telegram/messages.rs:207
 msgid "Voice message"
 msgstr "Messaggio vocale"
 
-#: src/telegram/models.rs:401
+#: src/telegram/models.rs:500
 msgid "Message"
 msgstr "Messaggio"
 
-#: src/telegram/messages.rs:46
+#: src/telegram/messages.rs:48
 msgid "You"
 msgstr "Tu"
 
-#: src/telegram/messages.rs:141 src/telegram/messages.rs:172
+#: src/telegram/messages.rs:177 src/telegram/messages.rs:208
 msgid "Unsupported message"
 msgstr "Messaggio non supportato"
 
-#: src/ui/chat_view.rs:192
+#: src/ui/chat_view.rs:271
+msgid "Edited"
+msgstr "Modificato"
+
+#: src/ui/chat_view.rs:310
 msgid "Sending"
 msgstr "Invio in corso"
 
-#: src/ui/chat_view.rs:193
+#: src/ui/chat_view.rs:311
 msgid "Sent"
 msgstr "Inviato"
 
-#: src/ui/chat_view.rs:194
+#: src/ui/chat_view.rs:312
+msgid "Read"
+msgstr "Letto"
+
+#: src/ui/chat_view.rs:313
 msgid "Failed"
 msgstr "Non riuscito"
 
@@ -532,7 +541,7 @@ msgid "Chats"
 msgstr "Chat"
 
 #: src/ui/window.rs:103 src/ui/window.rs:194 src/ui/window.rs:346
-#: src/ui/window.rs:502
+#: src/ui/window.rs:514
 msgid "Select a chat"
 msgstr "Seleziona una chat"
 

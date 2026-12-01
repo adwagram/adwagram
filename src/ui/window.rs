@@ -467,6 +467,18 @@ impl MainView {
         }
     }
 
+    pub fn update_message(&self, message: &MessageItem) {
+        if self.selected_chat_id.get() == Some(message.chat_id) {
+            self.chat_view.update_message(message);
+        }
+    }
+
+    pub fn remove_messages(&self, chat_id: i64, message_ids: &[i64]) {
+        if self.selected_chat_id.get() == Some(chat_id) {
+            self.chat_view.remove_messages(chat_id, message_ids);
+        }
+    }
+
     pub fn set_load_older_handler<F>(&self, handler: F)
     where
         F: Fn() + 'static,

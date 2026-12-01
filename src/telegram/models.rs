@@ -13,7 +13,10 @@ pub struct ChatItem {
     pub last_name: String,
     pub username: String,
     pub last_message_preview: String,
+    pub last_message_id: Option<i64>,
     pub unread_count: i32,
+    pub last_read_inbox_message_id: i64,
+    pub last_read_outbox_message_id: i64,
     pub order: i64,
     pub is_pinned: bool,
     pub is_muted: bool,
@@ -46,7 +49,19 @@ impl ChatItem {
             last_name: String::new(),
             username: String::new(),
             last_message_preview: message_preview(chat.get("last_message")),
+            last_message_id: chat
+                .get("last_message")
+                .and_then(|message| message.get("id"))
+                .and_then(Value::as_i64),
             unread_count: count_value(chat.get("unread_count")),
+            last_read_inbox_message_id: chat
+                .get("last_read_inbox_message_id")
+                .and_then(Value::as_i64)
+                .unwrap_or_default(),
+            last_read_outbox_message_id: chat
+                .get("last_read_outbox_message_id")
+                .and_then(Value::as_i64)
+                .unwrap_or_default(),
             order,
             is_pinned,
             is_muted: chat
@@ -72,7 +87,10 @@ impl ChatItem {
             last_name: String::new(),
             username: String::new(),
             last_message_preview: gettext("No messages yet"),
+            last_message_id: None,
             unread_count: 0,
+            last_read_inbox_message_id: 0,
+            last_read_outbox_message_id: 0,
             order: 0,
             is_pinned: false,
             is_muted: false,
@@ -169,6 +187,10 @@ impl ChatStore {
                     return false;
                 };
                 chat.last_message_preview = message_preview(update.get("last_message"));
+                chat.last_message_id = update
+                    .get("last_message")
+                    .and_then(|message| message.get("id"))
+                    .and_then(Value::as_i64);
                 if let Some(position) = main_position(update.get("positions")) {
                     apply_position(chat, position);
                 }
@@ -189,6 +211,19 @@ impl ChatStore {
                     return false;
                 };
                 chat.unread_count = count_value(update.get("unread_count"));
+                chat.last_read_inbox_message_id = update
+                    .get("last_read_inbox_message_id")
+                    .and_then(Value::as_i64)
+                    .unwrap_or_default();
+            }
+            Some("updateChatReadOutbox") => {
+                let Some(chat) = self.chat_for_update(update) else {
+                    return false;
+                };
+                chat.last_read_outbox_message_id = update
+                    .get("last_read_outbox_message_id")
+                    .and_then(Value::as_i64)
+                    .unwrap_or_default();
             }
             Some("updateUser") => {
                 let Some(user) = update.get("user") else {
@@ -232,6 +267,61 @@ impl ChatStore {
 
     pub fn has_user_profile(&self, user_id: i64) -> bool {
         self.users.contains_key(&user_id)
+    }
+
+    pub fn last_read_outbox_message_id(&self, chat_id: i64) -> Option<i64> {
+        self.chats
+            .get(&chat_id)
+            .map(|chat| chat.last_read_outbox_message_id)
+    }
+
+    pub fn clear_last_message_if_deleted(
+        &mut self,
+        chat_id: i64,
+        deleted_message_ids: &[i64],
+    ) -> bool {
+        let Some(chat) = self.chats.get_mut(&chat_id) else {
+            return false;
+        };
+        if !chat
+            .last_message_id
+            .is_some_and(|id| deleted_message_ids.contains(&id))
+        {
+            return false;
+        }
+        chat.last_message_id = None;
+        chat.last_message_preview = gettext("No messages yet");
+        true
+    }
+
+    pub fn update_last_message_preview(
+        &mut self,
+        chat_id: i64,
+        message_id: i64,
+        preview: &str,
+    ) -> bool {
+        let Some(chat) = self.chats.get_mut(&chat_id) else {
+            return false;
+        };
+        chat.last_message_id = Some(message_id);
+        chat.last_message_preview = preview.to_owned();
+        true
+    }
+
+    pub fn update_last_message_content(
+        &mut self,
+        chat_id: i64,
+        message_id: i64,
+        content: &Value,
+    ) -> bool {
+        let Some(chat) = self.chats.get_mut(&chat_id) else {
+            return false;
+        };
+        if chat.last_message_id != Some(message_id) {
+            return false;
+        }
+        chat.last_message_preview = message_content_preview(Some(content));
+        true
     }
 
     pub fn apply_user(&mut self, user: &Value) -> bool {
@@ -365,7 +455,16 @@ fn nonempty_string(value: Option<&Value>, fallback: String) -> String {
 }
 
 fn message_preview(message: Option<&Value>) -> String {
-    let Some(content) = message.and_then(|message| message.get("content")) else {
+    message
+        .and_then(|message| message.get("content"))
+        .map_or_else(
+            || gettext("No messages yet"),
+            |content| message_content_preview(Some(content)),
+        )
+}
+
+fn message_content_preview(content: Option<&Value>) -> String {
+    let Some(content) = content else {
         return gettext("No messages yet");
     };
 
@@ -488,14 +587,63 @@ mod tests {
         store.apply_update(&json!({
             "@type": "updateChatReadInbox",
             "chat_id": 45,
+            "last_read_inbox_message_id": 15,
             "unread_count": 7
+        }));
+        store.apply_update(&json!({
+            "@type": "updateChatReadOutbox",
+            "chat_id": 45,
+            "last_read_outbox_message_id": 19
         }));
 
         let chat = &store.ordered_chats()[0];
         assert_eq!(chat.title, "Renamed");
         assert_eq!(chat.order, 50);
         assert_eq!(chat.unread_count, 7);
+        assert_eq!(chat.last_read_inbox_message_id, 15);
+        assert_eq!(chat.last_read_outbox_message_id, 19);
         assert!(chat.is_pinned);
+    }
+
+    #[test]
+    fn updates_and_clears_the_preview_for_edited_or_deleted_last_message() {
+        let mut store = ChatStore::default();
+        store.apply_update(&json!({
+            "@type": "updateNewChat",
+            "chat": {
+                "id": 90,
+                "title": "Preview chat",
+                "last_message": {
+                    "id": 30,
+                    "content": {
+                        "@type": "messageText",
+                        "text": {"text": "Before edit"}
+                    }
+                },
+                "positions": [{
+                    "list": {"@type": "chatListMain"},
+                    "order": 10
+                }]
+            }
+        }));
+
+        assert!(store.update_last_message_content(
+            90,
+            30,
+            &json!({
+                "@type": "messageText",
+                "text": {"text": "After edit"}
+            })
+        ));
+        assert_eq!(
+            store.get(90).expect("chat exists").last_message_preview,
+            "After edit"
+        );
+        assert!(!store.clear_last_message_if_deleted(90, &[29]));
+        assert!(store.clear_last_message_if_deleted(90, &[30]));
+        let chat = store.get(90).expect("chat exists");
+        assert_eq!(chat.last_message_id, None);
+        assert_eq!(chat.last_message_preview, "No messages yet");
     }
 
     #[test]
