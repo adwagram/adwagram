@@ -31,6 +31,7 @@ pub struct VideoAttachment {
     pub mime_type: String,
     pub thumbnail_path: Option<String>,
     pub local_path: Option<String>,
+    pub is_downloading_active: bool,
     pub is_downloading_completed: bool,
 }
 
@@ -261,6 +262,10 @@ fn parse_video_content(content: &Value) -> Option<VideoAttachment> {
         .and_then(|f| f.get("id"))
         .and_then(Value::as_i64)
         .unwrap_or(0);
+    let is_downloading_active = file
+        .and_then(|f| f.pointer("/local/is_downloading_active"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let is_downloading_completed = file
         .and_then(|f| f.pointer("/local/is_downloading_completed"))
         .and_then(Value::as_bool)
@@ -281,6 +286,7 @@ fn parse_video_content(content: &Value) -> Option<VideoAttachment> {
         mime_type,
         thumbnail_path,
         local_path,
+        is_downloading_active,
         is_downloading_completed,
     })
 }
@@ -432,16 +438,32 @@ impl MessageStore {
         path: &str,
         completed: bool,
     ) -> Vec<MessageItem> {
+        let is_downloading_active = !completed;
+        self.update_video_download_state(file_id, Some(path), is_downloading_active, completed)
+    }
+
+    pub fn update_video_download_state(
+        &mut self,
+        file_id: i64,
+        path: Option<&str>,
+        is_downloading_active: bool,
+        completed: bool,
+    ) -> Vec<MessageItem> {
         let mut updated = Vec::new();
         for item in &mut self.messages {
             if let Some(video) = item.video.as_mut() {
                 let mut touched = false;
                 if video.thumbnail_file_id == Some(file_id) {
-                    video.thumbnail_path = Some(path.to_owned());
-                    touched = true;
+                    if let Some(path) = path.map(str::trim).filter(|p| !p.is_empty()) {
+                        video.thumbnail_path = Some(path.to_owned());
+                        touched = true;
+                    }
                 }
                 if video.file_id == file_id {
-                    video.local_path = Some(path.to_owned());
+                    if let Some(path) = path.map(str::trim).filter(|p| !p.is_empty()) {
+                        video.local_path = Some(path.to_owned());
+                    }
+                    video.is_downloading_active = !completed && is_downloading_active;
                     video.is_downloading_completed = completed;
                     touched = true;
                 }
@@ -513,6 +535,7 @@ mod tests {
                         "id": 702,
                         "local": {
                             "path": "",
+                            "is_downloading_active": false,
                             "is_downloading_completed": false
                         }
                     }
@@ -538,6 +561,7 @@ mod tests {
         assert_eq!(parsed.thumbnail_file_id, Some(701));
         assert_eq!(parsed.thumbnail_path.as_deref(), Some("/tmp/thumb_4201.jpg"));
         assert_eq!(parsed.local_path, None);
+        assert!(!parsed.is_downloading_active);
         assert!(!parsed.is_downloading_completed);
     }
 
@@ -564,6 +588,7 @@ mod tests {
             .expect("video attachment should be present");
         assert_eq!(video.duration, 135);
         assert_eq!(video.file_id, 702);
+        assert!(!video.is_downloading_active);
         assert!(!video.is_downloading_completed);
     }
 
@@ -598,6 +623,7 @@ mod tests {
             .as_ref()
             .expect("video attachment should remain");
         assert_eq!(video.local_path.as_deref(), Some("/tmp/clip_4201.mp4"));
+        assert!(!video.is_downloading_active);
         assert!(video.is_downloading_completed);
         assert_eq!(updated_video[0].caption.as_deref(), Some("Clip allenamento"));
     }
@@ -632,7 +658,12 @@ mod tests {
         let mut store = MessageStore::default();
         store.upsert(message);
 
-        let updated = store.update_video_file(702, "/tmp/clip_4201.mp4.part", false);
+        let updated = store.update_video_download_state(
+            702,
+            Some("/tmp/clip_4201.mp4.part"),
+            true,
+            false,
+        );
         assert_eq!(updated.len(), 1);
 
         let video = updated[0]
@@ -643,7 +674,38 @@ mod tests {
             video.local_path.as_deref(),
             Some("/tmp/clip_4201.mp4.part")
         );
+        assert!(video.is_downloading_active);
         assert!(!video.is_downloading_completed);
         assert_eq!(updated[0].caption.as_deref(), Some("Analisi tattica"));
+    }
+
+    #[test]
+    fn stopping_active_video_download_clears_active_flag_without_marking_completed() {
+        let raw = sample_video_message_json("Clip annullata", "video/mp4");
+        let message = MessageItem::from_tdlib_with_user_names(
+            &raw,
+            None,
+            "Fallback",
+            &HashMap::new(),
+        )
+        .expect("messageVideo should parse");
+
+        let mut store = MessageStore::default();
+        store.upsert(message);
+
+        store.update_video_download_state(702, Some("/tmp/clip_4201.mp4.part"), true, false);
+        let stopped = store.update_video_download_state(702, None, false, false);
+
+        assert_eq!(stopped.len(), 1);
+        let video = stopped[0]
+            .video
+            .as_ref()
+            .expect("video attachment should remain");
+        assert!(!video.is_downloading_active);
+        assert!(!video.is_downloading_completed);
+        assert_eq!(
+            video.local_path.as_deref(),
+            Some("/tmp/clip_4201.mp4.part")
+        );
     }
 }

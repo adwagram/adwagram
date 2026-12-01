@@ -23,6 +23,7 @@ pub enum MessageAction {
     Edit,
     Delete,
     DownloadVideo,
+    CancelVideoDownload,
     DeleteFor(bool),
     ForwardTo(i64),
 }
@@ -36,18 +37,19 @@ pub enum VideoDownloadUiState {
 
 pub fn classify_video_download_state(
     is_downloading_completed: bool,
+    is_downloading_active: bool,
     local_path: Option<&str>,
     file_id: i64,
     active_downloads: &HashSet<i64>,
 ) -> VideoDownloadUiState {
-    let has_local_file = local_path
-        .map(str::trim)
-        .is_some_and(|path| !path.is_empty() && (is_downloading_completed || Path::new(path).exists()));
-    if is_downloading_completed && local_path.map(str::trim).is_some_and(|p| !p.is_empty())
-        || has_local_file
-    {
+    let is_active = file_id > 0
+        && !is_downloading_completed
+        && (active_downloads.contains(&file_id) || is_downloading_active);
+    let has_path = local_path.map(str::trim).is_some_and(|path| !path.is_empty());
+
+    if is_downloading_completed && has_path {
         VideoDownloadUiState::ReadyToOpen
-    } else if file_id > 0 && active_downloads.contains(&file_id) {
+    } else if is_active {
         VideoDownloadUiState::Downloading
     } else {
         VideoDownloadUiState::NeedsDownload
@@ -70,6 +72,7 @@ struct MessageRow {
     video_thumbnail_path: Rc<RefCell<Option<String>>>,
     video_meta: Label,
     video_open_button: Button,
+    video_cancel_button: Button,
     video_path: Rc<RefCell<Option<String>>>,
     current_message: Rc<RefCell<MessageItem>>,
     edited: Label,
@@ -149,6 +152,33 @@ impl ChatView {
         F: Fn(MessageAction, MessageItem) + 'static,
     {
         *self.message_action_handler.borrow_mut() = Some(Rc::new(handler));
+    }
+
+    pub fn mark_video_download_stopped(&self, file_id: i64) {
+        if file_id <= 0 {
+            return;
+        }
+        self.active_video_downloads.borrow_mut().remove(&file_id);
+        let rows: Vec<MessageRow> = self.message_rows.borrow().values().cloned().collect();
+        for row in rows {
+            let matches = {
+                let mut msg = row.current_message.borrow_mut();
+                if let Some(video) = msg.video.as_mut() {
+                    if video.file_id == file_id {
+                        video.is_downloading_active = false;
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            };
+            if matches {
+                let msg = row.current_message.borrow().clone();
+                update_video_display(&row, &msg, &self.active_video_downloads);
+            }
+        }
     }
 
     pub fn clear(&self) {
@@ -407,9 +437,16 @@ fn build_message_bubble(
     video_meta.add_css_class("dim-label");
     video_meta.add_css_class("caption");
 
+    let video_controls = GtkBox::new(Orientation::Horizontal, 6);
+    video_controls.set_halign(Align::Start);
+
     let video_open_button = Button::with_label(&gettext("Download video"));
     video_open_button.set_halign(Align::Start);
     video_open_button.set_sensitive(false);
+
+    let video_cancel_button = Button::with_label(&gettext("Cancel download"));
+    video_cancel_button.set_halign(Align::Start);
+    video_cancel_button.set_visible(false);
 
     let current_message: Rc<RefCell<MessageItem>> = Rc::new(RefCell::new(message.clone()));
     let action_handler_cell: Rc<RefCell<Option<MessageActionHandler>>> =
@@ -422,6 +459,7 @@ fn build_message_bubble(
     let action_handler_for_click = action_handler_cell.clone();
     let active_downloads_for_click = active_video_downloads.clone();
     let button_for_click = video_open_button.clone();
+    let cancel_button_for_click = video_cancel_button.clone();
     video_open_button.connect_clicked(move |_| {
         let path = video_path_for_click.borrow().clone();
         if let Some(path) = path {
@@ -448,14 +486,41 @@ fn build_message_bubble(
         active_downloads_for_click.borrow_mut().insert(video.file_id);
         button_for_click.set_label(&gettext("Downloading…"));
         button_for_click.set_sensitive(false);
+        cancel_button_for_click.set_visible(true);
+        cancel_button_for_click.set_sensitive(true);
         if let Some(handler) = action_handler_for_click.borrow().as_ref() {
             handler(MessageAction::DownloadVideo, msg);
         }
     });
 
+    let current_message_for_cancel = current_message.clone();
+    let action_handler_for_cancel = action_handler_cell.clone();
+    let active_downloads_for_cancel = active_video_downloads.clone();
+    let open_button_for_cancel = video_open_button.clone();
+    let cancel_button_for_cancel = video_cancel_button.clone();
+    video_cancel_button.connect_clicked(move |_| {
+        let msg = current_message_for_cancel.borrow().clone();
+        let Some(video) = msg.video.as_ref() else {
+            return;
+        };
+        if video.file_id > 0 {
+            active_downloads_for_cancel.borrow_mut().remove(&video.file_id);
+            open_button_for_cancel.set_label(&gettext("Download video"));
+            open_button_for_cancel.set_sensitive(true);
+        }
+        cancel_button_for_cancel.set_visible(false);
+        cancel_button_for_cancel.set_sensitive(false);
+        if let Some(handler) = action_handler_for_cancel.borrow().as_ref() {
+            handler(MessageAction::CancelVideoDownload, msg);
+        }
+    });
+
+    video_controls.append(&video_open_button);
+    video_controls.append(&video_cancel_button);
+
     video_container.append(&video_thumbnail);
     video_container.append(&video_meta);
-    video_container.append(&video_open_button);
+    video_container.append(&video_controls);
     bubble.append(&video_container);
 
     bubble.append(&text);
@@ -476,6 +541,7 @@ fn build_message_bubble(
         video_thumbnail_path,
         video_meta,
         video_open_button,
+        video_cancel_button,
         video_path,
         current_message,
         edited: Label::new(None),
@@ -711,6 +777,8 @@ fn update_video_display(
             .set_paintable(None::<&gtk4::gdk::Paintable>);
         row.video_thumbnail.set_visible(false);
         row.video_open_button.set_sensitive(false);
+        row.video_cancel_button.set_visible(false);
+        row.video_cancel_button.set_sensitive(false);
         *row.video_thumbnail_path.borrow_mut() = None;
         *row.video_path.borrow_mut() = None;
         return;
@@ -720,12 +788,15 @@ fn update_video_display(
 
     if video.is_downloading_completed {
         active_video_downloads.borrow_mut().remove(&video.file_id);
+    } else if video.is_downloading_active && video.file_id > 0 {
+        active_video_downloads.borrow_mut().insert(video.file_id);
     }
 
     let state = {
         let active = active_video_downloads.borrow();
         classify_video_download_state(
             video.is_downloading_completed,
+            video.is_downloading_active,
             video.local_path.as_deref(),
             video.file_id,
             &active,
@@ -788,16 +859,22 @@ fn update_video_display(
             *row.video_path.borrow_mut() = Some(path);
             row.video_open_button.set_label(&gettext("Open video"));
             row.video_open_button.set_sensitive(true);
+            row.video_cancel_button.set_visible(false);
+            row.video_cancel_button.set_sensitive(false);
         }
         VideoDownloadUiState::Downloading => {
             *row.video_path.borrow_mut() = None;
             row.video_open_button.set_label(&gettext("Downloading…"));
             row.video_open_button.set_sensitive(false);
+            row.video_cancel_button.set_visible(true);
+            row.video_cancel_button.set_sensitive(true);
         }
         VideoDownloadUiState::NeedsDownload => {
             *row.video_path.borrow_mut() = None;
             row.video_open_button.set_label(&gettext("Download video"));
             row.video_open_button.set_sensitive(video.file_id > 0);
+            row.video_cancel_button.set_visible(false);
+            row.video_cancel_button.set_sensitive(false);
         }
     }
 }
@@ -838,16 +915,36 @@ mod tests {
         active.insert(101);
 
         assert_eq!(
-            classify_video_download_state(false, None, 101, &active),
+            classify_video_download_state(false, false, None, 101, &active),
             VideoDownloadUiState::Downloading
         );
         assert_eq!(
-            classify_video_download_state(false, None, 202, &active),
+            classify_video_download_state(false, true, None, 202, &active),
+            VideoDownloadUiState::Downloading
+        );
+        assert_eq!(
+            classify_video_download_state(false, false, None, 202, &active),
             VideoDownloadUiState::NeedsDownload
         );
         assert_eq!(
-            classify_video_download_state(true, Some("/tmp/clip.mp4"), 101, &active),
+            classify_video_download_state(true, false, Some("/tmp/clip.mp4"), 101, &active),
             VideoDownloadUiState::ReadyToOpen
+        );
+    }
+
+    #[test]
+    fn removing_stopped_file_id_reverts_state_to_needs_download() {
+        let mut active = HashSet::new();
+        active.insert(101);
+        assert_eq!(
+            classify_video_download_state(false, false, None, 101, &active),
+            VideoDownloadUiState::Downloading
+        );
+
+        active.remove(&101);
+        assert_eq!(
+            classify_video_download_state(false, false, None, 101, &active),
+            VideoDownloadUiState::NeedsDownload
         );
     }
 }

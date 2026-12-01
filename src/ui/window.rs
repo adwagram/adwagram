@@ -944,6 +944,10 @@ impl MainView {
         *self.message_action_handler.borrow_mut() = Some(Rc::new(handler));
     }
 
+    pub fn mark_video_download_stopped(&self, file_id: i64) {
+        self.chat_view.mark_video_download_stopped(file_id);
+    }
+
     pub fn begin_reply(&self, message: &MessageItem) {
         if matches!(*self.composer_mode.borrow(), ComposerMode::Edit(_)) {
             reset_composer(

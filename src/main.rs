@@ -27,6 +27,8 @@ use ui::login_wizard::LoginWizard;
 use ui::window::{AttachmentKind, ComposerMode, ComposerSubmission, MainView};
 
 const APP_ID: &str = "io.github.adwagram.AdwaGram";
+const THUMBNAIL_DOWNLOAD_PRIORITY: i32 = 32;
+const VIDEO_DOWNLOAD_PRIORITY: i32 = 16;
 
 struct AccountSession {
     client: Option<Rc<Client>>,
@@ -707,6 +709,7 @@ fn process_update(state: &Rc<ApplicationState>, account_id: &str, update: Value)
             cancel_logout(state, account_id);
         }
         let mut failed_photo_path = None;
+        let mut failed_download_file_id = None;
         if let Some(request) = request {
             let mut sessions = state.sessions.borrow_mut();
             if let Some(session) = sessions.get_mut(account_id) {
@@ -733,6 +736,7 @@ fn process_update(state: &Rc<ApplicationState>, account_id: &str, update: Value)
                     .and_then(|id| id.parse::<i64>().ok())
                 {
                     session.requested_photo_file_ids.remove(&file_id);
+                    failed_download_file_id = Some(file_id);
                 }
                 if let Some(target) = parse_reply_target_request(request) {
                     session.requested_reply_message_ids.remove(&target);
@@ -740,6 +744,11 @@ fn process_update(state: &Rc<ApplicationState>, account_id: &str, update: Value)
                 if is_send_reply_request {
                     session.pending_reply_sends.remove(request);
                 }
+            }
+        }
+        if let Some(file_id) = failed_download_file_id {
+            if state.active_account_id.borrow().as_str() == account_id {
+                state.main_view.mark_video_download_stopped(file_id);
             }
         }
         if let Some(path) = failed_photo_path {
@@ -1853,7 +1862,7 @@ fn handle_message_action(
                 "@type": "downloadFile",
                 "@extra": format!("adwagram-photo-file:{}", video.file_id),
                 "file_id": video.file_id,
-                "priority": 32,
+                "priority": THUMBNAIL_DOWNLOAD_PRIORITY,
                 "offset": 0,
                 "limit": 0,
                 "synchronous": false
@@ -1861,10 +1870,38 @@ fn handle_message_action(
                 if let Some(session) = state.sessions.borrow_mut().get_mut(&account_id) {
                     session.requested_photo_file_ids.remove(&video.file_id);
                 }
+                if state.active_account_id.borrow().as_str() == account_id {
+                    state.main_view.mark_video_download_stopped(video.file_id);
+                }
                 eprintln!("Could not start video download: {error}");
                 state
                     .main_view
                     .show_toast(&gettext("Could not start video download."));
+            }
+        }
+        MessageAction::CancelVideoDownload => {
+            let Some(video) = message.video.as_ref() else {
+                return;
+            };
+            if video.file_id <= 0 || video.is_downloading_completed {
+                return;
+            }
+            if let Some(session) = state.sessions.borrow_mut().get_mut(&account_id) {
+                session.requested_photo_file_ids.remove(&video.file_id);
+            }
+            if state.active_account_id.borrow().as_str() == account_id {
+                state.main_view.mark_video_download_stopped(video.file_id);
+            }
+            if let Err(error) = client.send(json!({
+                "@type": "cancelDownloadFile",
+                "@extra": format!("adwagram-cancel-video:{}", video.file_id),
+                "file_id": video.file_id,
+                "only_if_pending": false
+            })) {
+                eprintln!("Could not cancel video download: {error}");
+                state
+                    .main_view
+                    .show_toast(&gettext("Could not cancel video download."));
             }
         }
         MessageAction::Delete => {}
@@ -2728,7 +2765,7 @@ fn request_video_downloads(
     account_id: &str,
     messages: &[MessageItem],
 ) {
-    let (client, file_ids) = {
+    let (client, requests) = {
         let mut sessions = state.sessions.borrow_mut();
         let Some(session) = sessions.get_mut(account_id) else {
             return;
@@ -2736,7 +2773,7 @@ fn request_video_downloads(
         let Some(client) = session.client.clone() else {
             return;
         };
-        let mut ids = Vec::new();
+        let mut downloads: Vec<(i64, i32)> = Vec::new();
         for message in messages {
             let Some(video) = message.video.as_ref() else {
                 continue;
@@ -2745,25 +2782,25 @@ fn request_video_downloads(
                 if video.thumbnail_path.is_none()
                     && session.requested_photo_file_ids.insert(thumb_id)
                 {
-                    ids.push(thumb_id);
+                    downloads.push((thumb_id, THUMBNAIL_DOWNLOAD_PRIORITY));
                 }
             }
             if video.file_id > 0
                 && !video.is_downloading_completed
                 && session.requested_photo_file_ids.insert(video.file_id)
             {
-                ids.push(video.file_id);
+                downloads.push((video.file_id, VIDEO_DOWNLOAD_PRIORITY));
             }
         }
-        (client, ids)
+        (client, downloads)
     };
 
-    for file_id in file_ids {
+    for (file_id, priority) in requests {
         if let Err(error) = client.send(json!({
             "@type": "downloadFile",
             "@extra": format!("adwagram-photo-file:{file_id}"),
             "file_id": file_id,
-            "priority": 16,
+            "priority": priority,
             "offset": 0,
             "limit": 0,
             "synchronous": false
@@ -2777,41 +2814,59 @@ fn request_video_downloads(
 }
 
 fn process_video_file(state: &Rc<ApplicationState>, account_id: &str, file: &Value) {
-    let (Some(file_id), Some(path)) = (
-        file.get("id").and_then(Value::as_i64),
-        file.pointer("/local/path")
-            .and_then(Value::as_str)
-            .filter(|p| !p.trim().is_empty()),
-    ) else {
+    let Some(file_id) = file.get("id").and_then(Value::as_i64).filter(|&id| id > 0) else {
         return;
     };
+    let path = file
+        .pointer("/local/path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|p| !p.is_empty());
     let completed = file
         .pointer("/local/is_downloading_completed")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let downloading_active = file
+        .pointer("/local/is_downloading_active")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    if !completed
+        && !downloading_active
+        && state.active_account_id.borrow().as_str() == account_id
+    {
+        state.main_view.mark_video_download_stopped(file_id);
+    }
 
     let updated_messages = {
         let mut sessions = state.sessions.borrow_mut();
         let Some(session) = sessions.get_mut(account_id) else {
             return;
         };
-        session.requested_photo_file_ids.remove(&file_id);
+        if completed || !downloading_active {
+            session.requested_photo_file_ids.remove(&file_id);
+        }
         if completed {
-            let is_thumb = session.message_store.ordered().iter().any(|msg| {
-                msg.video
-                    .as_ref()
-                    .and_then(|v| v.thumbnail_file_id)
-                    == Some(file_id)
-            });
-            if is_thumb {
-                session
-                    .downloaded_photo_paths
-                    .insert(file_id, path.to_owned());
+            if let Some(path) = path {
+                let is_thumb = session.message_store.ordered().iter().any(|msg| {
+                    msg.video
+                        .as_ref()
+                        .and_then(|v| v.thumbnail_file_id)
+                        == Some(file_id)
+                });
+                if is_thumb {
+                    session
+                        .downloaded_photo_paths
+                        .insert(file_id, path.to_owned());
+                }
             }
         }
-        session
-            .message_store
-            .update_video_file(file_id, path, completed)
+        session.message_store.update_video_download_state(
+            file_id,
+            path,
+            downloading_active,
+            completed,
+        )
     };
 
     if state.active_account_id.borrow().as_str() == account_id {
