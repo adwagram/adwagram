@@ -11,6 +11,7 @@ use std::thread;
 
 use gtk4::gio;
 use gtk4::prelude::*;
+use libadwaita::glib;
 use libadwaita::prelude::*;
 use libadwaita::{AboutDialog, Application, ApplicationWindow, StatusPage};
 use serde_json::{json, Value};
@@ -467,8 +468,8 @@ fn process_update(state: &Rc<ApplicationState>, account_id: &str, update: Value)
                 let fallback_order = (chat_count - index) as i64;
                 if let Err(error) = client.send(json!({
                     "@type": "getChat",
-                        "chat_id": chat_id,
-                        "@extra": format!("adwagram-chat-snapshot:{fallback_order}")
+                    "chat_id": chat_id,
+                    "@extra": format!("adwagram-chat-snapshot:{fallback_order}")
                 })) {
                     eprintln!("Impossibile caricare una chat iniziale: {error}");
                 }
@@ -1445,6 +1446,7 @@ fn process_reply_send_response(state: &Rc<ApplicationState>, account_id: &str, u
     if is_open_chat && state.active_account_id.borrow().as_str() == account_id {
         state.main_view.set_messages(chat_id, &messages);
         request_photo_downloads(state, account_id, &messages);
+        request_video_downloads(state, account_id, &messages);
     }
     eprintln!(
         "TDLib sent reply response applied ({account_id}): chat={chat_id}, message={message_id}"
@@ -1485,6 +1487,7 @@ fn process_photo_send_response(state: &Rc<ApplicationState>, account_id: &str, u
     if is_open_chat && state.active_account_id.borrow().as_str() == account_id {
         state.main_view.set_messages(chat_id, &messages);
         request_photo_downloads(state, account_id, &messages);
+        request_video_downloads(state, account_id, &messages);
     }
 }
 
@@ -1737,6 +1740,12 @@ fn build_message_request(chat_id: i64, submission: &ComposerSubmission) -> Value
                             "photo": input_file,
                             "caption": caption
                         }),
+                        AttachmentKind::Video => json!({
+                            "@type": "inputMessageVideo",
+                            "video": input_file,
+                            "caption": caption,
+                            "supports_streaming": true
+                        }),
                         AttachmentKind::Document => json!({
                             "@type": "inputMessageDocument",
                             "document": input_file,
@@ -1825,6 +1834,39 @@ fn handle_message_action(
                 state.main_view.show_toast(&gettext("Message forwarded."));
             }
         }
+        MessageAction::DownloadVideo => {
+            let Some(video) = message.video.as_ref() else {
+                return;
+            };
+            if video.file_id <= 0 || video.is_downloading_completed {
+                return;
+            }
+            let should_send = state
+                .sessions
+                .borrow_mut()
+                .get_mut(&account_id)
+                .is_some_and(|session| session.requested_photo_file_ids.insert(video.file_id));
+            if !should_send {
+                return;
+            }
+            if let Err(error) = client.send(json!({
+                "@type": "downloadFile",
+                "@extra": format!("adwagram-photo-file:{}", video.file_id),
+                "file_id": video.file_id,
+                "priority": 32,
+                "offset": 0,
+                "limit": 0,
+                "synchronous": false
+            })) {
+                if let Some(session) = state.sessions.borrow_mut().get_mut(&account_id) {
+                    session.requested_photo_file_ids.remove(&video.file_id);
+                }
+                eprintln!("Could not start video download: {error}");
+                state
+                    .main_view
+                    .show_toast(&gettext("Could not start video download."));
+            }
+        }
         MessageAction::Delete => {}
         MessageAction::Forward => {}
     }
@@ -1873,6 +1915,7 @@ fn process_message_update(state: &Rc<ApplicationState>, account_id: &str, update
         Some("updateFile") => {
             if let Some(file) = update.get("file") {
                 process_photo_file(state, account_id, file);
+                process_video_file(state, account_id, file);
             }
         }
         Some("file")
@@ -1882,6 +1925,7 @@ fn process_message_update(state: &Rc<ApplicationState>, account_id: &str, update
                 .is_some_and(|extra| extra.starts_with("adwagram-photo-file:")) =>
         {
             process_photo_file(state, account_id, update);
+            process_video_file(state, account_id, update);
         }
         _ => {}
     }
@@ -1955,6 +1999,7 @@ fn process_user_response(state: &Rc<ApplicationState>, account_id: &str, update:
         if state.active_account_id.borrow().as_str() == account_id {
             state.main_view.set_messages(chat_id, &messages);
             request_photo_downloads(state, account_id, &messages);
+            request_video_downloads(state, account_id, &messages);
         }
     }
 }
@@ -1991,6 +2036,19 @@ fn process_message_content_update(state: &Rc<ApplicationState>, account_id: &str
                     .find(|message| message.chat_id == chat_id && message.id == message_id);
             }
         }
+        if let Some(thumb_id) = message
+            .as_ref()
+            .and_then(|message| message.video.as_ref())
+            .and_then(|video| video.thumbnail_file_id)
+        {
+            if let Some(path) = session.downloaded_photo_paths.get(&thumb_id) {
+                message = session
+                    .message_store
+                    .update_video_file(thumb_id, path, true)
+                    .into_iter()
+                    .find(|message| message.chat_id == chat_id && message.id == message_id);
+            }
+        }
         let preview_updated = session
             .chat_store
             .update_last_message_content(chat_id, message_id, content);
@@ -2019,6 +2077,7 @@ fn process_message_content_update(state: &Rc<ApplicationState>, account_id: &str
         if let Some(message) = message.as_ref() {
             state.main_view.update_message(message);
             request_photo_downloads(state, account_id, std::slice::from_ref(message));
+            request_video_downloads(state, account_id, std::slice::from_ref(message));
         }
     }
     if let Some(chats) = updated_chats {
@@ -2129,6 +2188,7 @@ fn process_history_response(state: &Rc<ApplicationState>, account_id: &str, upda
             .main_view
             .set_history_messages(chat_id, &messages, prepend);
         request_photo_downloads(state, account_id, &messages);
+        request_video_downloads(state, account_id, &messages);
     }
     mark_messages_viewed(state, account_id, chat_id, message_ids);
     if retry_initial {
@@ -2227,6 +2287,7 @@ fn process_new_message(state: &Rc<ApplicationState>, account_id: &str, update: &
         if state.active_account_id.borrow().as_str() == account_id {
             state.main_view.set_messages(chat_id, &messages);
             request_photo_downloads(state, account_id, &messages);
+            request_video_downloads(state, account_id, &messages);
         }
         if state.active_account_id.borrow().as_str() == account_id {
             mark_messages_viewed(state, account_id, chat_id, vec![message.id]);
@@ -2349,6 +2410,7 @@ fn process_message_send_succeeded(state: &Rc<ApplicationState>, account_id: &str
     if state.active_account_id.borrow().as_str() == account_id {
         state.main_view.set_messages(chat_id, &messages);
         request_photo_downloads(state, account_id, &messages);
+        request_video_downloads(state, account_id, &messages);
     }
 }
 
@@ -2390,6 +2452,7 @@ fn process_message_send_failed(state: &Rc<ApplicationState>, account_id: &str, u
     if state.active_account_id.borrow().as_str() == account_id {
         state.main_view.set_messages(chat_id, &messages);
         request_photo_downloads(state, account_id, &messages);
+        request_video_downloads(state, account_id, &messages);
     }
 }
 
@@ -2561,6 +2624,15 @@ fn prepare_message(
             photo.is_downloading_completed = true;
         }
     }
+    if let Some(video) = message.video.as_mut() {
+        if video.thumbnail_path.is_none() {
+            if let Some(thumb_id) = video.thumbnail_file_id {
+                if let Some(path) = session.downloaded_photo_paths.get(&thumb_id) {
+                    video.thumbnail_path = Some(path.clone());
+                }
+            }
+        }
+    }
     let requested_users = message
         .sender_user_id
         .into_iter()
@@ -2646,6 +2718,107 @@ fn process_photo_file(state: &Rc<ApplicationState>, account_id: &str, file: &Val
 
     if state.active_account_id.borrow().as_str() == account_id {
         for message in &updated_messages {
+            state.main_view.update_message(message);
+        }
+    }
+}
+
+fn request_video_downloads(
+    state: &Rc<ApplicationState>,
+    account_id: &str,
+    messages: &[MessageItem],
+) {
+    let (client, file_ids) = {
+        let mut sessions = state.sessions.borrow_mut();
+        let Some(session) = sessions.get_mut(account_id) else {
+            return;
+        };
+        let Some(client) = session.client.clone() else {
+            return;
+        };
+        let mut ids = Vec::new();
+        for message in messages {
+            let Some(video) = message.video.as_ref() else {
+                continue;
+            };
+            if let Some(thumb_id) = video.thumbnail_file_id.filter(|&id| id > 0) {
+                if video.thumbnail_path.is_none()
+                    && session.requested_photo_file_ids.insert(thumb_id)
+                {
+                    ids.push(thumb_id);
+                }
+            }
+            if video.file_id > 0
+                && !video.is_downloading_completed
+                && session.requested_photo_file_ids.insert(video.file_id)
+            {
+                ids.push(video.file_id);
+            }
+        }
+        (client, ids)
+    };
+
+    for file_id in file_ids {
+        if let Err(error) = client.send(json!({
+            "@type": "downloadFile",
+            "@extra": format!("adwagram-photo-file:{file_id}"),
+            "file_id": file_id,
+            "priority": 16,
+            "offset": 0,
+            "limit": 0,
+            "synchronous": false
+        })) {
+            if let Some(session) = state.sessions.borrow_mut().get_mut(account_id) {
+                session.requested_photo_file_ids.remove(&file_id);
+            }
+            eprintln!("Could not request video file download: {error}");
+        }
+    }
+}
+
+fn process_video_file(state: &Rc<ApplicationState>, account_id: &str, file: &Value) {
+    let (Some(file_id), Some(path)) = (
+        file.get("id").and_then(Value::as_i64),
+        file.pointer("/local/path")
+            .and_then(Value::as_str)
+            .filter(|p| !p.trim().is_empty()),
+    ) else {
+        return;
+    };
+    let completed = file
+        .pointer("/local/is_downloading_completed")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    let updated_messages = {
+        let mut sessions = state.sessions.borrow_mut();
+        let Some(session) = sessions.get_mut(account_id) else {
+            return;
+        };
+        session.requested_photo_file_ids.remove(&file_id);
+        if completed {
+            let is_thumb = session.message_store.ordered().iter().any(|msg| {
+                msg.video
+                    .as_ref()
+                    .and_then(|v| v.thumbnail_file_id)
+                    == Some(file_id)
+            });
+            if is_thumb {
+                session
+                    .downloaded_photo_paths
+                    .insert(file_id, path.to_owned());
+            }
+        }
+        session
+            .message_store
+            .update_video_file(file_id, path, completed)
+    };
+
+    if state.active_account_id.borrow().as_str() == account_id {
+        for message in &updated_messages {
+            if let Some(video) = message.video.as_ref() {
+                let _ = &video.mime_type;
+            }
             state.main_view.update_message(message);
         }
     }
@@ -3013,8 +3186,6 @@ fn show_startup_error(app: &Application, message: &str) {
         .build();
     window.present();
 }
-
-use libadwaita::glib;
 
 #[cfg(test)]
 mod tests {

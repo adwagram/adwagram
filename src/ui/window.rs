@@ -43,6 +43,7 @@ pub struct ComposerSubmission {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AttachmentKind {
     Photo,
+    Video,
     Document,
 }
 
@@ -205,11 +206,16 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
 
     let attachment_options = GtkBox::new(Orientation::Horizontal, 12);
     let photo_option = CheckButton::with_label(&gettext("Send as photo"));
+    let video_option = CheckButton::builder()
+        .label(gettext("Send as video"))
+        .group(&photo_option)
+        .build();
     let document_option = CheckButton::builder()
         .label(gettext("Send as document"))
         .group(&photo_option)
         .build();
     attachment_options.append(&photo_option);
+    attachment_options.append(&video_option);
     attachment_options.append(&document_option);
     attachment_preview.append(&attachment_options);
 
@@ -308,6 +314,14 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
             }
         }
     });
+    let pending_for_video = pending_attachment.clone();
+    video_option.connect_toggled(move |option| {
+        if option.is_active() {
+            if let Some(attachment) = pending_for_video.borrow_mut().as_mut() {
+                attachment.kind = AttachmentKind::Video;
+            }
+        }
+    });
     let pending_for_document = pending_attachment.clone();
     document_option.connect_toggled(move |option| {
         if option.is_active() {
@@ -321,6 +335,7 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
     let picture_for_picker = attachment_picture.clone();
     let filename_for_picker = attachment_filename.clone();
     let photo_for_picker = photo_option.clone();
+    let video_for_picker = video_option.clone();
     let document_for_picker = document_option.clone();
     let caption_for_picker = caption_entry.clone();
     let pending_for_picker = pending_attachment.clone();
@@ -337,16 +352,14 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
         let picture = picture_for_picker.clone();
         let filename_label = filename_for_picker.clone();
         let photo_option = photo_for_picker.clone();
+        let video_option = video_for_picker.clone();
         let document_option = document_for_picker.clone();
         let caption = caption_for_picker.clone();
         let pending = pending_for_picker.clone();
         let entry = entry_for_picker.clone();
         let send = send_for_picker.clone();
         let attachment_button = attachment_button_for_picker.clone();
-        let dialog = gtk4::FileDialog::builder()
-            .title(gettext("Select a file to send"))
-            .accept_label(gettext("Attach"))
-            .build();
+        let dialog = build_attachment_file_dialog();
         let parent = button
             .root()
             .and_then(|root| root.downcast::<gtk4::Window>().ok());
@@ -364,7 +377,9 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
                         return;
                     };
                     let content_type = gio::content_type_guess(Some(path.as_path()), &[]).0;
-                    let is_image = is_image_content_type(content_type.as_str());
+                    let kind = detect_attachment_kind(content_type.as_str(), path.as_path());
+                    let is_image = kind == AttachmentKind::Photo;
+                    let is_video = kind == AttachmentKind::Video;
                     let filename = file
                         .basename()
                         .map(|name| name.to_string_lossy().into_owned())
@@ -372,19 +387,17 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
 
                     *pending.borrow_mut() = Some(AttachmentSubmission {
                         path: path_string.to_owned(),
-                        kind: if is_image {
-                            AttachmentKind::Photo
-                        } else {
-                            AttachmentKind::Document
-                        },
+                        kind,
                         caption: String::new(),
                     });
                     filename_label.set_text(&filename);
                     picture.set_filename(if is_image { Some(path.as_path()) } else { None });
                     picture.set_visible(is_image);
                     photo_option.set_sensitive(is_image);
+                    video_option.set_sensitive(is_video);
                     photo_option.set_active(is_image);
-                    document_option.set_active(!is_image);
+                    video_option.set_active(is_video);
+                    document_option.set_active(!is_image && !is_video);
                     caption.set_text("");
                     preview.set_visible(true);
                     entry.set_sensitive(false);
@@ -1172,9 +1185,71 @@ fn clear_attachment_preview(
     caption.set_text("");
 }
 
+fn build_attachment_file_dialog() -> gtk4::FileDialog {
+    let all_filter = gtk4::FileFilter::new();
+    all_filter.set_name(Some(&gettext("All files")));
+    all_filter.add_pattern("*");
+
+    let media_filter = gtk4::FileFilter::new();
+    media_filter.set_name(Some(&gettext("Photos and videos")));
+    media_filter.add_mime_type("image/*");
+    media_filter.add_mime_type("video/*");
+
+    let video_filter = gtk4::FileFilter::new();
+    video_filter.set_name(Some(&gettext("Videos")));
+    for mime in [
+        "video/mp4",
+        "video/quicktime",
+        "video/x-matroska",
+        "video/webm",
+        "video/x-msvideo",
+    ] {
+        video_filter.add_mime_type(mime);
+    }
+    for pattern in ["*.mp4", "*.mov", "*.mkv", "*.webm", "*.avi"] {
+        video_filter.add_pattern(pattern);
+    }
+
+    let filters = gio::ListStore::new::<gtk4::FileFilter>();
+    filters.append(&media_filter);
+    filters.append(&video_filter);
+    filters.append(&all_filter);
+
+    let dialog = gtk4::FileDialog::builder()
+        .title(gettext("Select a file to send"))
+        .accept_label(gettext("Attach"))
+        .filters(&filters)
+        .default_filter(&media_filter)
+        .build();
+    dialog
+}
+
 fn is_image_content_type(content_type: &str) -> bool {
     gio::content_type_get_mime_type(content_type)
         .is_some_and(|mime_type| mime_type.starts_with("image/"))
+}
+
+fn is_video_content_type(content_type: &str) -> bool {
+    gio::content_type_get_mime_type(content_type)
+        .is_some_and(|mime_type| mime_type.starts_with("video/"))
+}
+
+fn detect_attachment_kind(content_type: &str, path: &std::path::Path) -> AttachmentKind {
+    if is_image_content_type(content_type) {
+        return AttachmentKind::Photo;
+    }
+    if is_video_content_type(content_type) {
+        return AttachmentKind::Video;
+    }
+    match path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("mp4" | "mov" | "mkv" | "webm" | "avi" | "m4v") => AttachmentKind::Video,
+        _ => AttachmentKind::Document,
+    }
 }
 
 #[allow(deprecated)]
@@ -1336,7 +1411,8 @@ fn show_delete_dialog(parent: Option<gtk4::Window>, on_select: impl Fn(bool) + '
 
 #[cfg(test)]
 mod tests {
-    use super::is_image_content_type;
+    use super::{detect_attachment_kind, is_image_content_type, AttachmentKind};
+    use std::path::Path;
 
     #[test]
     fn identifies_image_content_types_for_photo_uploads() {
@@ -1344,5 +1420,21 @@ mod tests {
         assert!(is_image_content_type("image/jpeg"));
         assert!(!is_image_content_type("application/pdf"));
         assert!(!is_image_content_type("text/plain"));
+    }
+
+    #[test]
+    fn detects_video_and_document_attachments() {
+        assert_eq!(
+            detect_attachment_kind("video/mp4", Path::new("/tmp/clip.mp4")),
+            AttachmentKind::Video
+        );
+        assert_eq!(
+            detect_attachment_kind("application/octet-stream", Path::new("/tmp/clip.mkv")),
+            AttachmentKind::Video
+        );
+        assert_eq!(
+            detect_attachment_kind("application/pdf", Path::new("/tmp/doc.pdf")),
+            AttachmentKind::Document
+        );
     }
 }

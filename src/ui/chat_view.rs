@@ -1,16 +1,17 @@
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::rc::Rc;
 
 use gtk4::prelude::*;
 use gtk4::{
-    gio, Align, Box as GtkBox, Label, ListBox, ListBoxRow, MenuButton, Orientation, Picture,
-    PolicyType, ScrolledWindow,
+    gio, Align, Box as GtkBox, Button, FileLauncher, Label, ListBox, ListBoxRow, MenuButton,
+    Orientation, Picture, PolicyType, ScrolledWindow, Window,
 };
 use libadwaita::glib;
 
 use crate::i18n::gettext;
-use crate::telegram::messages::{MessageItem, MessageStatus};
+use crate::telegram::messages::{MessageItem, MessageStatus, VideoAttachment};
 
 type LoadOlderHandler = Rc<dyn Fn()>;
 type MessageActionHandler = Rc<dyn Fn(MessageAction, MessageItem)>;
@@ -21,8 +22,36 @@ pub enum MessageAction {
     Forward,
     Edit,
     Delete,
+    DownloadVideo,
     DeleteFor(bool),
     ForwardTo(i64),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VideoDownloadUiState {
+    ReadyToOpen,
+    Downloading,
+    NeedsDownload,
+}
+
+pub fn classify_video_download_state(
+    is_downloading_completed: bool,
+    local_path: Option<&str>,
+    file_id: i64,
+    active_downloads: &HashSet<i64>,
+) -> VideoDownloadUiState {
+    let has_local_file = local_path
+        .map(str::trim)
+        .is_some_and(|path| !path.is_empty() && (is_downloading_completed || Path::new(path).exists()));
+    if is_downloading_completed && local_path.map(str::trim).is_some_and(|p| !p.is_empty())
+        || has_local_file
+    {
+        VideoDownloadUiState::ReadyToOpen
+    } else if file_id > 0 && active_downloads.contains(&file_id) {
+        VideoDownloadUiState::Downloading
+    } else {
+        VideoDownloadUiState::NeedsDownload
+    }
 }
 
 #[derive(Clone)]
@@ -36,6 +65,13 @@ struct MessageRow {
     photo: Picture,
     photo_placeholder: Label,
     photo_path: Rc<RefCell<Option<String>>>,
+    video_container: GtkBox,
+    video_thumbnail: Picture,
+    video_thumbnail_path: Rc<RefCell<Option<String>>>,
+    video_meta: Label,
+    video_open_button: Button,
+    video_path: Rc<RefCell<Option<String>>>,
+    current_message: Rc<RefCell<MessageItem>>,
     edited: Label,
     status: Option<Label>,
 }
@@ -45,6 +81,7 @@ pub struct ChatView {
     pub widget: ScrolledWindow,
     message_list: ListBox,
     message_rows: Rc<RefCell<HashMap<(i64, i64), MessageRow>>>,
+    active_video_downloads: Rc<RefCell<HashSet<i64>>>,
     load_older_handler: Rc<RefCell<Option<LoadOlderHandler>>>,
     message_action_handler: Rc<RefCell<Option<MessageActionHandler>>>,
     suppress_scroll_handler: Rc<Cell<usize>>,
@@ -92,6 +129,7 @@ pub fn build_chat_view() -> ChatView {
         widget,
         message_list,
         message_rows: Rc::new(RefCell::new(HashMap::new())),
+        active_video_downloads: Rc::new(RefCell::new(HashSet::new())),
         load_older_handler,
         message_action_handler: Rc::new(RefCell::new(None)),
         suppress_scroll_handler,
@@ -178,7 +216,11 @@ impl ChatView {
                 "GTK conversation appended special row: service={is_service}, emoji_only={emoji_only}"
             );
         }
-        let row = build_message_bubble(message, self.message_action_handler.borrow().clone());
+        let row = build_message_bubble(
+            message,
+            self.message_action_handler.borrow().clone(),
+            self.active_video_downloads.clone(),
+        );
         self.message_list.append(&row.widget);
         self.message_rows
             .borrow_mut()
@@ -194,6 +236,7 @@ impl ChatView {
         else {
             return false;
         };
+        *row.current_message.borrow_mut() = message.clone();
         let adjustment = self.widget.vadjustment();
         let previous_value = adjustment.value();
         let previous_upper = adjustment.upper();
@@ -209,6 +252,7 @@ impl ChatView {
             message,
         );
         update_photo_display(&row, message);
+        update_video_display(&row, message, &self.active_video_downloads);
         row.edited.set_visible(message.is_edited);
         if let Some(status) = &row.status {
             status.set_text(&status_text(message.status));
@@ -269,6 +313,7 @@ fn restore_scroll_position(
 fn build_message_bubble(
     message: &MessageItem,
     action_handler: Option<MessageActionHandler>,
+    active_video_downloads: Rc<RefCell<HashSet<i64>>>,
 ) -> MessageRow {
     let row = ListBoxRow::new();
     row.set_selectable(false);
@@ -347,8 +392,75 @@ fn build_message_bubble(
     photo_container.append(&photo);
     photo_container.append(&photo_placeholder);
     bubble.append(&photo_container);
+
+    let video_container = GtkBox::new(Orientation::Vertical, 4);
+    video_container.set_halign(Align::Start);
+    video_container.add_css_class("message-video");
+
+    let video_thumbnail = Picture::new();
+    video_thumbnail.set_can_shrink(true);
+    video_thumbnail.set_content_fit(gtk4::ContentFit::Contain);
+    video_thumbnail.set_visible(false);
+
+    let video_meta = Label::new(None);
+    video_meta.set_xalign(0.0);
+    video_meta.add_css_class("dim-label");
+    video_meta.add_css_class("caption");
+
+    let video_open_button = Button::with_label(&gettext("Download video"));
+    video_open_button.set_halign(Align::Start);
+    video_open_button.set_sensitive(false);
+
+    let current_message: Rc<RefCell<MessageItem>> = Rc::new(RefCell::new(message.clone()));
+    let action_handler_cell: Rc<RefCell<Option<MessageActionHandler>>> =
+        Rc::new(RefCell::new(action_handler.clone()));
+    let video_path: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+
+    let video_path_for_click = video_path.clone();
+    let row_for_launcher = row.clone();
+    let current_message_for_click = current_message.clone();
+    let action_handler_for_click = action_handler_cell.clone();
+    let active_downloads_for_click = active_video_downloads.clone();
+    let button_for_click = video_open_button.clone();
+    video_open_button.connect_clicked(move |_| {
+        let path = video_path_for_click.borrow().clone();
+        if let Some(path) = path {
+            let file = gio::File::for_path(Path::new(&path));
+            let launcher = FileLauncher::new(Some(&file));
+            let parent_window = row_for_launcher
+                .root()
+                .and_then(|root| root.downcast::<Window>().ok());
+            launcher.launch(parent_window.as_ref(), gio::Cancellable::NONE, |res| {
+                if let Err(err) = res {
+                    eprintln!("Could not open video file: {err}");
+                }
+            });
+            return;
+        }
+
+        let msg = current_message_for_click.borrow().clone();
+        let Some(video) = msg.video.as_ref() else {
+            return;
+        };
+        if video.file_id <= 0 {
+            return;
+        }
+        active_downloads_for_click.borrow_mut().insert(video.file_id);
+        button_for_click.set_label(&gettext("Downloading…"));
+        button_for_click.set_sensitive(false);
+        if let Some(handler) = action_handler_for_click.borrow().as_ref() {
+            handler(MessageAction::DownloadVideo, msg);
+        }
+    });
+
+    video_container.append(&video_thumbnail);
+    video_container.append(&video_meta);
+    video_container.append(&video_open_button);
+    bubble.append(&video_container);
+
     bubble.append(&text);
     let photo_path = Rc::new(RefCell::new(None));
+    let video_thumbnail_path = Rc::new(RefCell::new(None));
     let row = MessageRow {
         widget: row,
         reply_container,
@@ -359,10 +471,18 @@ fn build_message_bubble(
         photo,
         photo_placeholder,
         photo_path,
+        video_container,
+        video_thumbnail,
+        video_thumbnail_path,
+        video_meta,
+        video_open_button,
+        video_path,
+        current_message,
         edited: Label::new(None),
         status: None,
     };
     update_photo_display(&row, message);
+    update_video_display(&row, message, &active_video_downloads);
 
     let metadata = GtkBox::new(Orientation::Horizontal, 6);
     metadata.set_halign(Align::End);
@@ -381,6 +501,7 @@ fn build_message_bubble(
     let time = Label::new(Some(&message.formatted_time()));
     time.add_css_class("caption");
     metadata.append(&time);
+
     if let Some(action_handler) = action_handler {
         let menu = gio::Menu::new();
         let action_group = gio::SimpleActionGroup::new();
@@ -510,9 +631,10 @@ fn is_emoji_only(text: &str) -> bool {
 }
 
 fn set_message_text(label: &Label, message: &MessageItem) {
-    if message.photo.is_some() {
-        label.set_text(message.caption.as_deref().unwrap_or_default());
-        label.set_visible(message.caption.is_some());
+    if message.photo.is_some() || message.video.is_some() {
+        let caption = message.caption.as_deref().filter(|c| !c.trim().is_empty());
+        label.set_text(caption.unwrap_or_default());
+        label.set_visible(caption.is_some());
     } else {
         label.set_text(&message.text);
         label.set_visible(true);
@@ -536,7 +658,7 @@ fn update_photo_display(row: &MessageRow, message: &MessageItem) {
         (height * scale).round() as i32,
     );
 
-    let Some(path) = photo.local_path.as_deref() else {
+    let Some(path) = photo.local_path.as_deref().filter(|p| !p.is_empty()) else {
         row.photo.set_visible(false);
         row.photo_placeholder.set_text(&gettext("Loading photo..."));
         row.photo_placeholder.set_visible(true);
@@ -555,12 +677,127 @@ fn update_photo_display(row: &MessageRow, message: &MessageItem) {
             *row.photo_path.borrow_mut() = Some(path.to_owned());
         }
         Err(_) => {
+            row.photo.set_paintable(None::<&gtk4::gdk::Paintable>);
             row.photo.set_visible(false);
             row.photo_placeholder
                 .set_text(&gettext("Could not load photo"));
             row.photo_placeholder.set_visible(true);
-            *row.photo_path.borrow_mut() = Some(path.to_owned());
+            *row.photo_path.borrow_mut() = None;
             eprintln!("Could not decode a downloaded Telegram photo");
+        }
+    }
+}
+
+fn format_video_duration(seconds: i32) -> String {
+    let total = seconds.max(0);
+    let hours = total / 3600;
+    let minutes = (total % 3600) / 60;
+    let secs = total % 60;
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{secs:02}")
+    } else {
+        format!("{minutes:02}:{secs:02}")
+    }
+}
+
+fn update_video_display(
+    row: &MessageRow,
+    message: &MessageItem,
+    active_video_downloads: &Rc<RefCell<HashSet<i64>>>,
+) {
+    let Some(video): Option<&VideoAttachment> = message.video.as_ref() else {
+        row.video_container.set_visible(false);
+        row.video_thumbnail
+            .set_paintable(None::<&gtk4::gdk::Paintable>);
+        row.video_thumbnail.set_visible(false);
+        row.video_open_button.set_sensitive(false);
+        *row.video_thumbnail_path.borrow_mut() = None;
+        *row.video_path.borrow_mut() = None;
+        return;
+    };
+
+    row.video_container.set_visible(true);
+
+    if video.is_downloading_completed {
+        active_video_downloads.borrow_mut().remove(&video.file_id);
+    }
+
+    let state = {
+        let active = active_video_downloads.borrow();
+        classify_video_download_state(
+            video.is_downloading_completed,
+            video.local_path.as_deref(),
+            video.file_id,
+            &active,
+        )
+    };
+
+    let state_label = match state {
+        VideoDownloadUiState::ReadyToOpen => gettext("Downloaded"),
+        VideoDownloadUiState::Downloading => gettext("Downloading…"),
+        VideoDownloadUiState::NeedsDownload => gettext("Not downloaded"),
+    };
+    let duration_str = format_video_duration(video.duration);
+    let meta_text = if video.width > 0 && video.height > 0 {
+        format!(
+            "{} · {} · {}×{} · {}",
+            gettext("Video"),
+            duration_str,
+            video.width,
+            video.height,
+            state_label
+        )
+    } else {
+        format!("{} · {} · {}", gettext("Video"), duration_str, state_label)
+    };
+    row.video_meta.set_text(&meta_text);
+
+    if let Some(thumb_path) = video.thumbnail_path.as_deref().filter(|p| !p.is_empty()) {
+        if row.video_thumbnail_path.borrow().as_deref() != Some(thumb_path) {
+            match gtk4::gdk::Texture::from_filename(thumb_path) {
+                Ok(texture) => {
+                    let w = video.width.max(1) as f64;
+                    let h = video.height.max(1) as f64;
+                    let scale = 1.0_f64.min(340.0 / w).min(240.0 / h);
+                    row.video_thumbnail.set_size_request(
+                        (w * scale).round() as i32,
+                        (h * scale).round() as i32,
+                    );
+                    row.video_thumbnail.set_paintable(Some(&texture));
+                    row.video_thumbnail.set_visible(true);
+                    *row.video_thumbnail_path.borrow_mut() = Some(thumb_path.to_owned());
+                }
+                Err(_) => {
+                    row.video_thumbnail
+                        .set_paintable(None::<&gtk4::gdk::Paintable>);
+                    row.video_thumbnail.set_visible(false);
+                    *row.video_thumbnail_path.borrow_mut() = None;
+                }
+            }
+        }
+    } else {
+        row.video_thumbnail
+            .set_paintable(None::<&gtk4::gdk::Paintable>);
+        row.video_thumbnail.set_visible(false);
+        *row.video_thumbnail_path.borrow_mut() = None;
+    }
+
+    match state {
+        VideoDownloadUiState::ReadyToOpen => {
+            let path = video.local_path.as_deref().unwrap_or_default().to_owned();
+            *row.video_path.borrow_mut() = Some(path);
+            row.video_open_button.set_label(&gettext("Open video"));
+            row.video_open_button.set_sensitive(true);
+        }
+        VideoDownloadUiState::Downloading => {
+            *row.video_path.borrow_mut() = None;
+            row.video_open_button.set_label(&gettext("Downloading…"));
+            row.video_open_button.set_sensitive(false);
+        }
+        VideoDownloadUiState::NeedsDownload => {
+            *row.video_path.borrow_mut() = None;
+            row.video_open_button.set_label(&gettext("Download video"));
+            row.video_open_button.set_sensitive(video.file_id > 0);
         }
     }
 }
@@ -576,12 +813,41 @@ fn status_text(status: MessageStatus) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::is_emoji_only;
+    use super::{
+        classify_video_download_state, format_video_duration, is_emoji_only, VideoDownloadUiState,
+    };
+    use std::collections::HashSet;
 
     #[test]
     fn recognizes_emoji_only_strings_but_not_emoji_surrounded_by_words() {
         assert!(is_emoji_only("👨‍👩‍👧‍👦❤️‍🔥🫶"));
         assert!(is_emoji_only("1️⃣"));
         assert!(!is_emoji_only("hello 😀"));
+    }
+
+    #[test]
+    fn formats_video_duration_cleanly() {
+        assert_eq!(format_video_duration(0), "00:00");
+        assert_eq!(format_video_duration(84), "01:24");
+        assert_eq!(format_video_duration(3665), "1:01:05");
+    }
+
+    #[test]
+    fn classifies_video_download_states_accurately() {
+        let mut active = HashSet::new();
+        active.insert(101);
+
+        assert_eq!(
+            classify_video_download_state(false, None, 101, &active),
+            VideoDownloadUiState::Downloading
+        );
+        assert_eq!(
+            classify_video_download_state(false, None, 202, &active),
+            VideoDownloadUiState::NeedsDownload
+        );
+        assert_eq!(
+            classify_video_download_state(true, Some("/tmp/clip.mp4"), 101, &active),
+            VideoDownloadUiState::ReadyToOpen
+        );
     }
 }
