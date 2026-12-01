@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -8,6 +8,10 @@ use crate::i18n::gettext;
 pub struct ChatItem {
     pub id: i64,
     pub title: String,
+    pub user_id: Option<i64>,
+    pub first_name: String,
+    pub last_name: String,
+    pub username: String,
     pub last_message_preview: String,
     pub unread_count: i32,
     pub order: i64,
@@ -37,6 +41,10 @@ impl ChatItem {
         Some(Self {
             id,
             title: nonempty_string(chat.get("title"), gettext("Untitled chat")),
+            user_id: private_user_id(chat),
+            first_name: String::new(),
+            last_name: String::new(),
+            username: String::new(),
             last_message_preview: message_preview(chat.get("last_message")),
             unread_count: count_value(chat.get("unread_count")),
             order,
@@ -59,6 +67,10 @@ impl ChatItem {
         Self {
             id,
             title: gettext("Untitled chat"),
+            user_id: None,
+            first_name: String::new(),
+            last_name: String::new(),
+            username: String::new(),
             last_message_preview: gettext("No messages yet"),
             unread_count: 0,
             order: 0,
@@ -69,9 +81,18 @@ impl ChatItem {
     }
 }
 
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+struct UserProfile {
+    first_name: String,
+    last_name: String,
+    username: String,
+}
+
 #[derive(Default)]
 pub struct ChatStore {
     chats: HashMap<i64, ChatItem>,
+    users: HashMap<i64, UserProfile>,
+    loaded_chat_ids: HashSet<i64>,
 }
 
 impl ChatStore {
@@ -123,12 +144,18 @@ impl ChatStore {
                     return false;
                 };
                 let mut chat = chat;
+                if let Some(user_id) = chat.user_id {
+                    if let Some(user) = self.users.get(&user_id) {
+                        apply_user_profile(&mut chat, user);
+                    }
+                }
                 if !has_main_position {
                     if let Some(existing) = self.chats.get(&chat.id) {
                         chat.order = existing.order;
                         chat.is_pinned = existing.is_pinned;
                     }
                 }
+                self.loaded_chat_ids.insert(chat.id);
                 self.chats.insert(chat.id, chat);
             }
             Some("updateChatTitle") => {
@@ -163,6 +190,12 @@ impl ChatStore {
                 };
                 chat.unread_count = count_value(update.get("unread_count"));
             }
+            Some("updateUser") => {
+                let Some(user) = update.get("user") else {
+                    return false;
+                };
+                return self.apply_user(user);
+            }
             _ => return false,
         }
 
@@ -189,10 +222,108 @@ impl ChatStore {
         self.chats.get(&chat_id)
     }
 
+    pub fn is_loaded(&self, chat_id: i64) -> bool {
+        self.loaded_chat_ids.contains(&chat_id)
+    }
+
+    pub fn private_user_id(&self, chat_id: i64) -> Option<i64> {
+        self.chats.get(&chat_id)?.user_id
+    }
+
+    pub fn has_user_profile(&self, user_id: i64) -> bool {
+        self.users.contains_key(&user_id)
+    }
+
+    pub fn apply_user(&mut self, user: &Value) -> bool {
+        let Some(user_id) = user.get("id").and_then(Value::as_i64) else {
+            return false;
+        };
+        let profile = UserProfile {
+            first_name: string_value(user.get("first_name")),
+            last_name: string_value(user.get("last_name")),
+            username: normalized_username(user),
+        };
+        self.users.insert(user_id, profile.clone());
+        for chat in self
+            .chats
+            .values_mut()
+            .filter(|chat| chat.user_id == Some(user_id))
+        {
+            apply_user_profile(chat, &profile);
+        }
+        true
+    }
+
     fn chat_for_update(&mut self, update: &Value) -> Option<&mut ChatItem> {
         let id = update.get("chat_id").and_then(Value::as_i64)?;
         Some(self.chats.entry(id).or_insert_with(|| ChatItem::empty(id)))
     }
+}
+
+impl ChatItem {
+    pub fn matches_search(&self, query: &str) -> bool {
+        let query = query.trim().trim_start_matches('@').to_lowercase();
+        if query.is_empty() {
+            return true;
+        }
+        [
+            self.title.to_lowercase(),
+            self.first_name.to_lowercase(),
+            self.last_name.to_lowercase(),
+            format!("{} {}", self.first_name, self.last_name)
+                .trim()
+                .to_lowercase(),
+            self.username.trim_start_matches('@').to_lowercase(),
+        ]
+        .iter()
+        .any(|value| value.contains(&query))
+    }
+
+    pub fn username_matches_search(&self, query: &str) -> bool {
+        let query = query.trim().trim_start_matches('@').to_lowercase();
+        !query.is_empty()
+            && self
+                .username
+                .trim_start_matches('@')
+                .to_lowercase()
+                .contains(&query)
+    }
+}
+
+fn apply_user_profile(chat: &mut ChatItem, user: &UserProfile) {
+    chat.first_name.clone_from(&user.first_name);
+    chat.last_name.clone_from(&user.last_name);
+    chat.username.clone_from(&user.username);
+}
+
+fn private_user_id(chat: &Value) -> Option<i64> {
+    (chat.pointer("/type/@type").and_then(Value::as_str) == Some("chatTypePrivate"))
+        .then(|| chat.pointer("/type/user_id").and_then(Value::as_i64))
+        .flatten()
+}
+
+fn normalized_username(user: &Value) -> String {
+    user.pointer("/usernames/active_usernames")
+        .and_then(Value::as_array)
+        .and_then(|usernames| usernames.first())
+        .and_then(Value::as_str)
+        .filter(|username| !username.trim().is_empty())
+        .or_else(|| {
+            user.pointer("/usernames/editable_username")
+                .and_then(Value::as_str)
+                .filter(|username| !username.trim().is_empty())
+        })
+        .or_else(|| {
+            user.get("username")
+                .and_then(Value::as_str)
+                .filter(|username| !username.trim().is_empty())
+        })
+        .map(|username| username.trim().trim_start_matches('@').to_owned())
+        .unwrap_or_default()
+}
+
+fn string_value(value: Option<&Value>) -> String {
+    value.and_then(Value::as_str).unwrap_or_default().to_owned()
 }
 
 fn main_position(positions: Option<&Value>) -> Option<&Value> {
@@ -467,5 +598,71 @@ mod tests {
             "positions": []
         }));
         assert_eq!(store.ordered_chats()[0].last_message_preview, "Sticker");
+    }
+
+    #[test]
+    fn applies_private_user_updates_and_matches_normalized_username() {
+        let mut store = ChatStore::default();
+        store.apply_update(&json!({
+            "@type": "updateNewChat",
+            "chat": {
+                "id": 61,
+                "title": "Mario Rossi",
+                "type": {"@type": "chatTypePrivate", "user_id": 88},
+                "positions": [{
+                    "list": {"@type": "chatListMain"},
+                    "order": 10,
+                    "is_pinned": false
+                }]
+            }
+        }));
+        store.apply_update(&json!({
+            "@type": "updateUser",
+            "user": {
+                "id": 88,
+                "first_name": "Mario",
+                "last_name": "Rossi",
+                "usernames": {"active_usernames": ["mario_rossi"]}
+            }
+        }));
+
+        let chat = store.get(61).expect("private chat should exist");
+        assert_eq!(chat.first_name, "Mario");
+        assert_eq!(chat.last_name, "Rossi");
+        assert_eq!(chat.username, "mario_rossi");
+        assert!(chat.matches_search("ROSSI"));
+        assert!(chat.matches_search("@mario_rossi"));
+        assert!(chat.username_matches_search("@MARIO"));
+    }
+
+    #[test]
+    fn caches_user_updates_received_before_the_private_chat() {
+        let mut store = ChatStore::default();
+        store.apply_update(&json!({
+            "@type": "updateUser",
+            "user": {
+                "id": 89,
+                "first_name": "Ada",
+                "last_name": "Lovelace",
+                "username": "@ada_l"
+            }
+        }));
+        store.apply_update(&json!({
+            "@type": "updateNewChat",
+            "chat": {
+                "id": 62,
+                "title": "Ada Lovelace",
+                "type": {"@type": "chatTypePrivate", "user_id": 89},
+                "positions": [{
+                    "list": {"@type": "chatListMain"},
+                    "order": 9,
+                    "is_pinned": false
+                }]
+            }
+        }));
+
+        let chat = store.get(62).expect("private chat should exist");
+        assert_eq!(chat.username, "ada_l");
+        assert!(chat.matches_search("Ada Lovelace"));
     }
 }

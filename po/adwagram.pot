@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: adwagram 0.1.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-01 12:13+0100\n"
+"POT-Creation-Date: 2026-12-01 12:31+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -17,44 +17,44 @@ msgstr ""
 "Content-Type: text/plain; charset=CHARSET\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: src/main.rs:110
+#: src/main.rs:117
 msgid "Could not select an account."
 msgstr ""
 
-#: src/main.rs:215
+#: src/main.rs:230
 msgid "AdwaGram contributors"
 msgstr ""
 
-#: src/main.rs:262
+#: src/main.rs:277
 #, rust-format
 msgid "Could not initialize TDLib: {error}"
 msgstr ""
 
-#: src/main.rs:508
+#: src/main.rs:562
 msgid "Unexpected TDLib error"
 msgstr ""
 
-#: src/main.rs:853 src/main.rs:858
+#: src/main.rs:1184 src/main.rs:1189
 msgid "Unknown sender"
 msgstr ""
 
-#: src/main.rs:946
+#: src/main.rs:1277
 msgid ""
 "Telegram rejected this login attempt with UPDATE_APP_TO_LOGIN (406). It "
 "requires a client update before login can continue."
 msgstr ""
 
-#: src/main.rs:954
+#: src/main.rs:1285
 #, rust-format
 msgid "Telegram error {code}: {message}"
 msgstr ""
 
-#: src/main.rs:958
+#: src/main.rs:1289
 #, rust-format
 msgid "Telegram error: {message}"
 msgstr ""
 
-#: src/main.rs:1085
+#: src/main.rs:1417
 msgid "Could not start AdwaGram"
 msgstr ""
 
@@ -143,76 +143,76 @@ msgstr ""
 msgid "TDLib channel is unavailable: {error}"
 msgstr ""
 
-#: src/telegram/models.rs:39 src/telegram/models.rs:61
-#: src/telegram/models.rs:138
+#: src/telegram/models.rs:43 src/telegram/models.rs:69
+#: src/telegram/models.rs:165
 msgid "Untitled chat"
 msgstr ""
 
-#: src/telegram/models.rs:62 src/telegram/models.rs:238
+#: src/telegram/models.rs:74 src/telegram/models.rs:369
 msgid "No messages yet"
 msgstr ""
 
-#: src/telegram/models.rs:255 src/telegram/messages.rs:157
+#: src/telegram/models.rs:386 src/telegram/messages.rs:157
 msgid "Animation"
 msgstr ""
 
-#: src/telegram/models.rs:256 src/telegram/messages.rs:158
+#: src/telegram/models.rs:387 src/telegram/messages.rs:158
 msgid "Audio"
 msgstr ""
 
-#: src/telegram/models.rs:257 src/telegram/messages.rs:159
+#: src/telegram/models.rs:388 src/telegram/messages.rs:159
 msgid "Call"
 msgstr ""
 
-#: src/telegram/models.rs:258 src/telegram/messages.rs:160
+#: src/telegram/models.rs:389 src/telegram/messages.rs:160
 msgid "Contact"
 msgstr ""
 
-#: src/telegram/models.rs:259 src/telegram/messages.rs:161
+#: src/telegram/models.rs:390 src/telegram/messages.rs:161
 msgid "Dice"
 msgstr ""
 
-#: src/telegram/models.rs:260 src/telegram/messages.rs:162
+#: src/telegram/models.rs:391 src/telegram/messages.rs:162
 msgid "File"
 msgstr ""
 
-#: src/telegram/models.rs:261 src/telegram/messages.rs:163
+#: src/telegram/models.rs:392 src/telegram/messages.rs:163
 msgid "Game"
 msgstr ""
 
-#: src/telegram/models.rs:262 src/telegram/messages.rs:164
+#: src/telegram/models.rs:393 src/telegram/messages.rs:164
 msgid "Location"
 msgstr ""
 
-#: src/telegram/models.rs:263 src/telegram/messages.rs:165
+#: src/telegram/models.rs:394 src/telegram/messages.rs:165
 msgid "Photo"
 msgstr ""
 
-#: src/telegram/models.rs:264 src/telegram/messages.rs:166
+#: src/telegram/models.rs:395 src/telegram/messages.rs:166
 msgid "Poll"
 msgstr ""
 
-#: src/telegram/models.rs:265 src/telegram/messages.rs:167
+#: src/telegram/models.rs:396 src/telegram/messages.rs:167
 msgid "Sticker"
 msgstr ""
 
-#: src/telegram/models.rs:266 src/telegram/messages.rs:168
+#: src/telegram/models.rs:397 src/telegram/messages.rs:168
 msgid "Venue"
 msgstr ""
 
-#: src/telegram/models.rs:267 src/telegram/messages.rs:169
+#: src/telegram/models.rs:398 src/telegram/messages.rs:169
 msgid "Video"
 msgstr ""
 
-#: src/telegram/models.rs:268 src/telegram/messages.rs:170
+#: src/telegram/models.rs:399 src/telegram/messages.rs:170
 msgid "Video message"
 msgstr ""
 
-#: src/telegram/models.rs:269 src/telegram/messages.rs:171
+#: src/telegram/models.rs:400 src/telegram/messages.rs:171
 msgid "Voice message"
 msgstr ""
 
-#: src/telegram/models.rs:270
+#: src/telegram/models.rs:401
 msgid "Message"
 msgstr ""
 
@@ -244,7 +244,7 @@ msgstr ""
 msgid "Sign in with QR code"
 msgstr ""
 
-#: src/ui/login_wizard.rs:188 src/ui/window.rs:89
+#: src/ui/login_wizard.rs:188 src/ui/window.rs:107
 msgid "Welcome to AdwaGram"
 msgstr ""
 
@@ -380,7 +380,7 @@ msgid ""
 "TDLib is unavailable. Check TG_API_ID and TG_API_HASH, then restart the app."
 msgstr ""
 
-#: src/ui/preferences.rs:27 src/ui/window.rs:48
+#: src/ui/preferences.rs:27 src/ui/window.rs:55
 msgid "Preferences"
 msgstr ""
 
@@ -452,43 +452,51 @@ msgstr ""
 msgid "Sign in to another Telegram account."
 msgstr ""
 
-#: src/ui/preferences.rs:222 src/ui/window.rs:49
+#: src/ui/preferences.rs:222 src/ui/window.rs:56
 msgid "Add account"
 msgstr ""
 
-#: src/ui/window.rs:50
+#: src/ui/window.rs:57
 msgid "About AdwaGram"
 msgstr ""
 
-#: src/ui/window.rs:57
+#: src/ui/window.rs:64
 msgid "Main menu"
 msgstr ""
 
-#: src/ui/window.rs:64
+#: src/ui/window.rs:71 src/ui/window.rs:270
 msgid "No chats to show yet."
 msgstr ""
 
-#: src/ui/window.rs:79
+#: src/ui/window.rs:82
+msgid "Search by name, surname or @username..."
+msgstr ""
+
+#: src/ui/window.rs:97
 msgid "Chats"
 msgstr ""
 
-#: src/ui/window.rs:84 src/ui/window.rs:173 src/ui/window.rs:294
-#: src/ui/window.rs:315
+#: src/ui/window.rs:102 src/ui/window.rs:191 src/ui/window.rs:343
+#: src/ui/window.rs:478
 msgid "Select a chat"
 msgstr ""
 
-#: src/ui/window.rs:91
+#: src/ui/window.rs:109
 msgid "Choose a conversation from the sidebar to get started."
 msgstr ""
 
-#: src/ui/window.rs:103
+#: src/ui/window.rs:121
 msgid "Write a message..."
 msgstr ""
 
-#: src/ui/window.rs:109
+#: src/ui/window.rs:127
 msgid "Send"
 msgstr ""
 
-#: src/ui/window.rs:141
+#: src/ui/window.rs:159
 msgid "Conversation"
+msgstr ""
+
+#: src/ui/window.rs:272
+msgid "No conversations found."
 msgstr ""

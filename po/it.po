@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: AdwaGram 0.1.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-01 12:13+0100\n"
+"POT-Creation-Date: 2026-12-01 12:31+0100\n"
 "PO-Revision-Date: 2026-12-01 11:15+0100\n"
 "Last-Translator: AdwaGram contributors\n"
 "Language-Team: Italian\n"
@@ -12,28 +12,28 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: src/main.rs:110
+#: src/main.rs:117
 msgid "Could not select an account."
 msgstr "Impossibile selezionare un account."
 
-#: src/main.rs:215
+#: src/main.rs:230
 msgid "AdwaGram contributors"
 msgstr "Collaboratori di AdwaGram"
 
-#: src/main.rs:262
+#: src/main.rs:277
 #, rust-format
 msgid "Could not initialize TDLib: {error}"
 msgstr "Impossibile inizializzare TDLib: {error}"
 
-#: src/main.rs:508
+#: src/main.rs:562
 msgid "Unexpected TDLib error"
 msgstr "Errore TDLib imprevisto"
 
-#: src/main.rs:853 src/main.rs:858
+#: src/main.rs:1184 src/main.rs:1189
 msgid "Unknown sender"
 msgstr "Mittente sconosciuto"
 
-#: src/main.rs:946
+#: src/main.rs:1277
 msgid ""
 "Telegram rejected this login attempt with UPDATE_APP_TO_LOGIN (406). It "
 "requires a client update before login can continue."
@@ -41,17 +41,17 @@ msgstr ""
 "Telegram ha rifiutato questo tentativo di accesso con UPDATE_APP_TO_LOGIN "
 "(406). Richiede un aggiornamento del client prima di poter continuare."
 
-#: src/main.rs:954
+#: src/main.rs:1285
 #, rust-format
 msgid "Telegram error {code}: {message}"
 msgstr "Errore Telegram {code}: {message}"
 
-#: src/main.rs:958
+#: src/main.rs:1289
 #, rust-format
 msgid "Telegram error: {message}"
 msgstr "Errore Telegram: {message}"
 
-#: src/main.rs:1085
+#: src/main.rs:1417
 msgid "Could not start AdwaGram"
 msgstr "Impossibile avviare AdwaGram"
 
@@ -140,76 +140,76 @@ msgstr "Il runtime TDLib non è disponibile: {error}"
 msgid "TDLib channel is unavailable: {error}"
 msgstr "Il canale TDLib non è disponibile: {error}"
 
-#: src/telegram/models.rs:39 src/telegram/models.rs:61
-#: src/telegram/models.rs:138
+#: src/telegram/models.rs:43 src/telegram/models.rs:69
+#: src/telegram/models.rs:165
 msgid "Untitled chat"
 msgstr "Chat senza titolo"
 
-#: src/telegram/models.rs:62 src/telegram/models.rs:238
+#: src/telegram/models.rs:74 src/telegram/models.rs:369
 msgid "No messages yet"
 msgstr "Nessun messaggio"
 
-#: src/telegram/models.rs:255 src/telegram/messages.rs:157
+#: src/telegram/models.rs:386 src/telegram/messages.rs:157
 msgid "Animation"
 msgstr "Animazione"
 
-#: src/telegram/models.rs:256 src/telegram/messages.rs:158
+#: src/telegram/models.rs:387 src/telegram/messages.rs:158
 msgid "Audio"
 msgstr "Audio"
 
-#: src/telegram/models.rs:257 src/telegram/messages.rs:159
+#: src/telegram/models.rs:388 src/telegram/messages.rs:159
 msgid "Call"
 msgstr "Chiamata"
 
-#: src/telegram/models.rs:258 src/telegram/messages.rs:160
+#: src/telegram/models.rs:389 src/telegram/messages.rs:160
 msgid "Contact"
 msgstr "Contatto"
 
-#: src/telegram/models.rs:259 src/telegram/messages.rs:161
+#: src/telegram/models.rs:390 src/telegram/messages.rs:161
 msgid "Dice"
 msgstr "Dado"
 
-#: src/telegram/models.rs:260 src/telegram/messages.rs:162
+#: src/telegram/models.rs:391 src/telegram/messages.rs:162
 msgid "File"
 msgstr "File"
 
-#: src/telegram/models.rs:261 src/telegram/messages.rs:163
+#: src/telegram/models.rs:392 src/telegram/messages.rs:163
 msgid "Game"
 msgstr "Gioco"
 
-#: src/telegram/models.rs:262 src/telegram/messages.rs:164
+#: src/telegram/models.rs:393 src/telegram/messages.rs:164
 msgid "Location"
 msgstr "Posizione"
 
-#: src/telegram/models.rs:263 src/telegram/messages.rs:165
+#: src/telegram/models.rs:394 src/telegram/messages.rs:165
 msgid "Photo"
 msgstr "Foto"
 
-#: src/telegram/models.rs:264 src/telegram/messages.rs:166
+#: src/telegram/models.rs:395 src/telegram/messages.rs:166
 msgid "Poll"
 msgstr "Sondaggio"
 
-#: src/telegram/models.rs:265 src/telegram/messages.rs:167
+#: src/telegram/models.rs:396 src/telegram/messages.rs:167
 msgid "Sticker"
 msgstr "Adesivo"
 
-#: src/telegram/models.rs:266 src/telegram/messages.rs:168
+#: src/telegram/models.rs:397 src/telegram/messages.rs:168
 msgid "Venue"
 msgstr "Luogo"
 
-#: src/telegram/models.rs:267 src/telegram/messages.rs:169
+#: src/telegram/models.rs:398 src/telegram/messages.rs:169
 msgid "Video"
 msgstr "Video"
 
-#: src/telegram/models.rs:268 src/telegram/messages.rs:170
+#: src/telegram/models.rs:399 src/telegram/messages.rs:170
 msgid "Video message"
 msgstr "Videomessaggio"
 
-#: src/telegram/models.rs:269 src/telegram/messages.rs:171
+#: src/telegram/models.rs:400 src/telegram/messages.rs:171
 msgid "Voice message"
 msgstr "Messaggio vocale"
 
-#: src/telegram/models.rs:270
+#: src/telegram/models.rs:401
 msgid "Message"
 msgstr "Messaggio"
 
@@ -241,7 +241,7 @@ msgstr "Accedi con il numero di telefono"
 msgid "Sign in with QR code"
 msgstr "Accedi con codice QR"
 
-#: src/ui/login_wizard.rs:188 src/ui/window.rs:89
+#: src/ui/login_wizard.rs:188 src/ui/window.rs:107
 msgid "Welcome to AdwaGram"
 msgstr "Benvenuto su AdwaGram"
 
@@ -381,7 +381,7 @@ msgstr ""
 "TDLib non è disponibile. Controlla TG_API_ID e TG_API_HASH, quindi riavvia "
 "l'app."
 
-#: src/ui/preferences.rs:27 src/ui/window.rs:48
+#: src/ui/preferences.rs:27 src/ui/window.rs:55
 msgid "Preferences"
 msgstr "Preferenze"
 
@@ -454,46 +454,54 @@ msgstr "Aggiungi un altro account"
 msgid "Sign in to another Telegram account."
 msgstr "Accedi a un altro account Telegram."
 
-#: src/ui/preferences.rs:222 src/ui/window.rs:49
+#: src/ui/preferences.rs:222 src/ui/window.rs:56
 msgid "Add account"
 msgstr "Aggiungi account"
 
-#: src/ui/window.rs:50
+#: src/ui/window.rs:57
 msgid "About AdwaGram"
 msgstr "Informazioni su AdwaGram"
 
-#: src/ui/window.rs:57
+#: src/ui/window.rs:64
 msgid "Main menu"
 msgstr "Menu principale"
 
-#: src/ui/window.rs:64
+#: src/ui/window.rs:71 src/ui/window.rs:270
 msgid "No chats to show yet."
 msgstr "Nessuna chat da mostrare."
 
-#: src/ui/window.rs:79
+#: src/ui/window.rs:82
+msgid "Search by name, surname or @username..."
+msgstr "Cerca per nome, cognome o @username..."
+
+#: src/ui/window.rs:97
 msgid "Chats"
 msgstr "Chat"
 
-#: src/ui/window.rs:84 src/ui/window.rs:173 src/ui/window.rs:294
-#: src/ui/window.rs:315
+#: src/ui/window.rs:102 src/ui/window.rs:191 src/ui/window.rs:343
+#: src/ui/window.rs:478
 msgid "Select a chat"
 msgstr "Seleziona una chat"
 
-#: src/ui/window.rs:91
+#: src/ui/window.rs:109
 msgid "Choose a conversation from the sidebar to get started."
 msgstr "Scegli una conversazione dalla barra laterale per iniziare."
 
-#: src/ui/window.rs:103
+#: src/ui/window.rs:121
 msgid "Write a message..."
 msgstr "Scrivi un messaggio..."
 
-#: src/ui/window.rs:109
+#: src/ui/window.rs:127
 msgid "Send"
 msgstr "Invia"
 
-#: src/ui/window.rs:141
+#: src/ui/window.rs:159
 msgid "Conversation"
 msgstr "Conversazione"
+
+#: src/ui/window.rs:272
+msgid "No conversations found."
+msgstr "Nessuna conversazione trovata."
 
 #~ msgid "Personal notes and files"
 #~ msgstr "Note e file personali"

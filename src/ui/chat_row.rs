@@ -10,6 +10,7 @@ pub struct ChatRow {
     avatar: Avatar,
     title: Label,
     preview: Label,
+    username: Label,
     unread_badge: Label,
 }
 
@@ -48,8 +49,16 @@ pub fn build_chat_row(chat: &ChatItem) -> ChatRow {
     preview.add_css_class("caption");
     preview.set_ellipsize(gtk4::pango::EllipsizeMode::End);
 
+    let username = Label::new(None);
+    username.set_xalign(0.0);
+    username.add_css_class("dim-label");
+    username.add_css_class("caption");
+    username.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+    username.set_visible(false);
+
     text_box.append(&title);
     text_box.append(&preview);
+    text_box.append(&username);
 
     let unread_badge = Label::new(None);
     unread_badge.add_css_class("unread-badge");
@@ -70,6 +79,7 @@ pub fn build_chat_row(chat: &ChatItem) -> ChatRow {
         avatar,
         title,
         preview,
+        username,
         unread_badge,
     };
     chat_row.update(chat);
@@ -81,6 +91,8 @@ impl ChatRow {
         self.avatar.set_text(Some(&chat.title));
         self.title.set_text(&chat.title);
         self.preview.set_text(&chat.last_message_preview);
+        self.username
+            .set_text(&format!("@{}", chat.username.trim_start_matches('@')));
 
         let unread_count = chat.unread_count.max(0);
         self.unread_badge
@@ -92,6 +104,10 @@ impl ChatRow {
         } else {
             self.unread_badge.remove_css_class("muted");
         }
+    }
+
+    pub fn set_username_match(&self, matches: bool) {
+        self.username.set_visible(matches);
     }
 
     pub fn title(&self) -> String {
