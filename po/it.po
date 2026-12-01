@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: AdwaGram 0.1.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-01 12:31+0100\n"
+"POT-Creation-Date: 2026-12-01 12:41+0100\n"
 "PO-Revision-Date: 2026-12-01 11:15+0100\n"
 "Last-Translator: AdwaGram contributors\n"
 "Language-Team: Italian\n"
@@ -12,28 +12,40 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: src/main.rs:117
+#: src/main.rs:125
 msgid "Could not select an account."
 msgstr "Impossibile selezionare un account."
 
-#: src/main.rs:230
+#: src/main.rs:244
 msgid "AdwaGram contributors"
 msgstr "Collaboratori di AdwaGram"
 
-#: src/main.rs:277
+#: src/main.rs:291
 #, rust-format
 msgid "Could not initialize TDLib: {error}"
 msgstr "Impossibile inizializzare TDLib: {error}"
 
-#: src/main.rs:562
+#: src/main.rs:587
 msgid "Unexpected TDLib error"
 msgstr "Errore TDLib imprevisto"
 
-#: src/main.rs:1184 src/main.rs:1189
+#: src/main.rs:769
+msgid "Waiting for a network connection"
+msgstr "In attesa di una connessione di rete"
+
+#: src/main.rs:775
+msgid "Connection to Telegram restored"
+msgstr "Connessione a Telegram ripristinata"
+
+#: src/main.rs:1220
+msgid "Could not load chat history"
+msgstr "Impossibile caricare la cronologia della chat"
+
+#: src/main.rs:1439 src/main.rs:1444
 msgid "Unknown sender"
 msgstr "Mittente sconosciuto"
 
-#: src/main.rs:1277
+#: src/main.rs:1532
 msgid ""
 "Telegram rejected this login attempt with UPDATE_APP_TO_LOGIN (406). It "
 "requires a client update before login can continue."
@@ -41,22 +53,22 @@ msgstr ""
 "Telegram ha rifiutato questo tentativo di accesso con UPDATE_APP_TO_LOGIN "
 "(406). Richiede un aggiornamento del client prima di poter continuare."
 
-#: src/main.rs:1285
+#: src/main.rs:1540
 #, rust-format
 msgid "Telegram error {code}: {message}"
 msgstr "Errore Telegram {code}: {message}"
 
-#: src/main.rs:1289
+#: src/main.rs:1544
 #, rust-format
 msgid "Telegram error: {message}"
 msgstr "Errore Telegram: {message}"
 
-#: src/main.rs:1417
+#: src/main.rs:1672
 msgid "Could not start AdwaGram"
 msgstr "Impossibile avviare AdwaGram"
 
 #: src/telegram/accounts.rs:60 src/telegram/accounts.rs:67
-#: src/telegram/client.rs:87 src/telegram/client.rs:94
+#: src/telegram/client.rs:89 src/telegram/client.rs:96
 #, rust-format
 msgid "Could not create {path}: {error}"
 msgstr "Impossibile creare {path}: {error}"
@@ -101,41 +113,41 @@ msgstr "Impossibile scrivere {path}: {error}"
 msgid "Could not update {path}: {error}"
 msgstr "Impossibile aggiornare {path}: {error}"
 
-#: src/telegram/client.rs:71
+#: src/telegram/client.rs:73
 msgid "TG_API_ID is not set"
 msgstr "La variabile TG_API_ID non è impostata"
 
-#: src/telegram/client.rs:73
+#: src/telegram/client.rs:75
 msgid "TG_API_ID must be an integer"
 msgstr "TG_API_ID deve essere un numero intero"
 
-#: src/telegram/client.rs:75
+#: src/telegram/client.rs:77
 msgid "TG_API_ID must be positive"
 msgstr "TG_API_ID deve essere positivo"
 
-#: src/telegram/client.rs:79
+#: src/telegram/client.rs:81
 msgid "TG_API_HASH is not set"
 msgstr "La variabile TG_API_HASH non è impostata"
 
-#: src/telegram/client.rs:81
+#: src/telegram/client.rs:83
 msgid "TG_API_HASH cannot be empty"
 msgstr "TG_API_HASH non può essere vuota"
 
-#: src/telegram/client.rs:254
+#: src/telegram/client.rs:267
 #, rust-format
 msgid "Could not start td_receive: {error}"
 msgstr "Impossibile avviare td_receive: {error}"
 
-#: src/telegram/client.rs:271
+#: src/telegram/client.rs:287
 msgid "TDLib did not return a valid client ID"
 msgstr "TDLib non ha restituito un ID client valido"
 
-#: src/telegram/client.rs:284
+#: src/telegram/client.rs:300
 #, rust-format
 msgid "TDLib runtime is unavailable: {error}"
 msgstr "Il runtime TDLib non è disponibile: {error}"
 
-#: src/telegram/client.rs:314
+#: src/telegram/client.rs:343
 #, rust-format
 msgid "TDLib channel is unavailable: {error}"
 msgstr "Il canale TDLib non è disponibile: {error}"
@@ -221,15 +233,15 @@ msgstr "Tu"
 msgid "Unsupported message"
 msgstr "Messaggio non supportato"
 
-#: src/ui/chat_view.rs:116
+#: src/ui/chat_view.rs:190
 msgid "Sending"
 msgstr "Invio in corso"
 
-#: src/ui/chat_view.rs:117
+#: src/ui/chat_view.rs:191
 msgid "Sent"
 msgstr "Inviato"
 
-#: src/ui/chat_view.rs:118
+#: src/ui/chat_view.rs:192
 msgid "Failed"
 msgstr "Non riuscito"
 
@@ -241,7 +253,7 @@ msgstr "Accedi con il numero di telefono"
 msgid "Sign in with QR code"
 msgstr "Accedi con codice QR"
 
-#: src/ui/login_wizard.rs:188 src/ui/window.rs:107
+#: src/ui/login_wizard.rs:188 src/ui/window.rs:108
 msgid "Welcome to AdwaGram"
 msgstr "Benvenuto su AdwaGram"
 
@@ -381,7 +393,7 @@ msgstr ""
 "TDLib non è disponibile. Controlla TG_API_ID e TG_API_HASH, quindi riavvia "
 "l'app."
 
-#: src/ui/preferences.rs:27 src/ui/window.rs:55
+#: src/ui/preferences.rs:27 src/ui/window.rs:56
 msgid "Preferences"
 msgstr "Preferenze"
 
@@ -454,52 +466,52 @@ msgstr "Aggiungi un altro account"
 msgid "Sign in to another Telegram account."
 msgstr "Accedi a un altro account Telegram."
 
-#: src/ui/preferences.rs:222 src/ui/window.rs:56
+#: src/ui/preferences.rs:222 src/ui/window.rs:57
 msgid "Add account"
 msgstr "Aggiungi account"
 
-#: src/ui/window.rs:57
+#: src/ui/window.rs:58
 msgid "About AdwaGram"
 msgstr "Informazioni su AdwaGram"
 
-#: src/ui/window.rs:64
+#: src/ui/window.rs:65
 msgid "Main menu"
 msgstr "Menu principale"
 
-#: src/ui/window.rs:71 src/ui/window.rs:270
+#: src/ui/window.rs:72 src/ui/window.rs:273
 msgid "No chats to show yet."
 msgstr "Nessuna chat da mostrare."
 
-#: src/ui/window.rs:82
+#: src/ui/window.rs:83
 msgid "Search by name, surname or @username..."
 msgstr "Cerca per nome, cognome o @username..."
 
-#: src/ui/window.rs:97
+#: src/ui/window.rs:98
 msgid "Chats"
 msgstr "Chat"
 
-#: src/ui/window.rs:102 src/ui/window.rs:191 src/ui/window.rs:343
-#: src/ui/window.rs:478
+#: src/ui/window.rs:103 src/ui/window.rs:194 src/ui/window.rs:346
+#: src/ui/window.rs:502
 msgid "Select a chat"
 msgstr "Seleziona una chat"
 
-#: src/ui/window.rs:109
+#: src/ui/window.rs:110
 msgid "Choose a conversation from the sidebar to get started."
 msgstr "Scegli una conversazione dalla barra laterale per iniziare."
 
-#: src/ui/window.rs:121
+#: src/ui/window.rs:122
 msgid "Write a message..."
 msgstr "Scrivi un messaggio..."
 
-#: src/ui/window.rs:127
+#: src/ui/window.rs:128
 msgid "Send"
 msgstr "Invia"
 
-#: src/ui/window.rs:159
+#: src/ui/window.rs:160
 msgid "Conversation"
 msgstr "Conversazione"
 
-#: src/ui/window.rs:272
+#: src/ui/window.rs:275
 msgid "No conversations found."
 msgstr "Nessuna conversazione trovata."
 

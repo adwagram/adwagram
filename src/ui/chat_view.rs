@@ -1,3 +1,6 @@
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
 use gtk4::prelude::*;
 use gtk4::{
     Align, Box as GtkBox, Label, ListBox, ListBoxRow, Orientation, PolicyType, ScrolledWindow,
@@ -7,10 +10,14 @@ use libadwaita::glib;
 use crate::i18n::gettext;
 use crate::telegram::messages::{MessageItem, MessageStatus};
 
+type LoadOlderHandler = Rc<dyn Fn()>;
+
 #[derive(Clone)]
 pub struct ChatView {
     pub widget: ScrolledWindow,
     message_list: ListBox,
+    load_older_handler: Rc<RefCell<Option<LoadOlderHandler>>>,
+    suppress_scroll_handler: Rc<Cell<usize>>,
 }
 
 pub fn install_css() {
@@ -37,34 +44,103 @@ pub fn build_chat_view() -> ChatView {
         .child(&message_list)
         .build();
 
+    let load_older_handler = Rc::new(RefCell::new(None::<LoadOlderHandler>));
+    let suppress_scroll_handler = Rc::new(Cell::new(0));
+    let handler_for_scroll = load_older_handler.clone();
+    let suppress_for_scroll = suppress_scroll_handler.clone();
+    widget
+        .vadjustment()
+        .connect_value_changed(move |adjustment| {
+            if suppress_for_scroll.get() == 0 && adjustment.value() <= adjustment.lower() + 32.0 {
+                if let Some(handler) = handler_for_scroll.borrow().as_ref() {
+                    handler();
+                }
+            }
+        });
+
     ChatView {
         widget,
         message_list,
+        load_older_handler,
+        suppress_scroll_handler,
     }
 }
 
 impl ChatView {
+    pub fn set_load_older_handler<F>(&self, handler: F)
+    where
+        F: Fn() + 'static,
+    {
+        *self.load_older_handler.borrow_mut() = Some(Rc::new(handler));
+    }
+
     pub fn clear(&self) {
+        self.suppress_scroll_handler
+            .set(self.suppress_scroll_handler.get().saturating_add(1));
+        self.clear_rows();
+        let suppress = self.suppress_scroll_handler.clone();
+        glib::idle_add_local_once(move || suppress.set(suppress.get().saturating_sub(1)));
+    }
+
+    pub fn set_messages(&self, messages: &[MessageItem]) {
+        let adjustment = self.widget.vadjustment();
+        let previous_value = adjustment.value();
+        let previous_upper = adjustment.upper();
+        let previous_bottom = (previous_upper - adjustment.page_size()).max(adjustment.lower());
+        let was_at_bottom = previous_bottom - previous_value <= 32.0;
+
+        self.suppress_scroll_handler
+            .set(self.suppress_scroll_handler.get().saturating_add(1));
+        self.clear_rows();
+        for message in messages {
+            self.message_list.append(&build_message_bubble(message));
+        }
+        let suppress = self.suppress_scroll_handler.clone();
+        glib::idle_add_local_once(move || {
+            if was_at_bottom {
+                let bottom = (adjustment.upper() - adjustment.page_size()).max(adjustment.lower());
+                adjustment.set_value(bottom);
+            } else {
+                restore_scroll_position(&adjustment, previous_value, previous_upper);
+            }
+            suppress.set(suppress.get().saturating_sub(1));
+        });
+    }
+
+    pub fn prepend_messages(&self, messages: &[MessageItem]) {
+        let adjustment = self.widget.vadjustment();
+        let previous_value = adjustment.value();
+        let previous_upper = adjustment.upper();
+        self.suppress_scroll_handler
+            .set(self.suppress_scroll_handler.get().saturating_add(1));
+        self.clear_rows();
+        for message in messages {
+            self.message_list.append(&build_message_bubble(message));
+        }
+        let suppress = self.suppress_scroll_handler.clone();
+        glib::idle_add_local_once(move || {
+            restore_scroll_position(&adjustment, previous_value, previous_upper);
+            suppress.set(suppress.get().saturating_sub(1));
+        });
+    }
+
+    fn clear_rows(&self) {
         while let Some(row) = self.message_list.first_child() {
             self.message_list.remove(&row);
         }
     }
+}
 
-    pub fn set_messages(&self, messages: &[MessageItem]) {
-        self.clear();
-        for message in messages {
-            self.message_list.append(&build_message_bubble(message));
-        }
-        self.scroll_to_bottom();
-    }
-
-    fn scroll_to_bottom(&self) {
-        let adjustment = self.widget.vadjustment();
-        glib::idle_add_local_once(move || {
-            let bottom = (adjustment.upper() - adjustment.page_size()).max(adjustment.lower());
-            adjustment.set_value(bottom);
-        });
-    }
+fn restore_scroll_position(
+    adjustment: &gtk4::Adjustment,
+    previous_value: f64,
+    previous_upper: f64,
+) {
+    let lower = adjustment.lower();
+    let upper = adjustment.upper();
+    let max_value = (upper - adjustment.page_size()).max(lower);
+    let added_height = upper - previous_upper;
+    adjustment.set_value((previous_value + added_height).clamp(lower, max_value));
 }
 
 pub fn build_message_bubble(message: &MessageItem) -> ListBoxRow {

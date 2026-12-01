@@ -39,6 +39,15 @@ struct AccountSession {
     server_search_ids: Vec<i64>,
     local_search_sent: bool,
     server_search_sent: bool,
+    history_generation: u64,
+    history_request_id: Option<u64>,
+    next_history_request_id: u64,
+    history_request_is_older: bool,
+    oldest_message_id: Option<i64>,
+    has_more_history: bool,
+    initial_history_retry_attempted: bool,
+    connection_state: Option<String>,
+    connection_was_waiting: bool,
 }
 
 struct ApplicationState {
@@ -148,6 +157,12 @@ fn main() -> glib::ExitCode {
                     handle_chat_search(&state, &query, local_count, submit);
                 }
             });
+        let weak_state = Rc::downgrade(&state);
+        state.main_view.set_load_older_handler(move || {
+            if let Some(state) = weak_state.upgrade() {
+                request_older_history(&state);
+            }
+        });
         *state_slot.borrow_mut() = Some(state.clone());
         start_account(&state, active_account_id.clone(), show_wizard);
         show_account(&state, &active_account_id);
@@ -298,6 +313,15 @@ fn start_account(state: &Rc<ApplicationState>, account_id: String, show_wizard: 
             server_search_ids: Vec::new(),
             local_search_sent: false,
             server_search_sent: false,
+            history_generation: 0,
+            history_request_id: None,
+            next_history_request_id: 0,
+            history_request_is_older: false,
+            oldest_message_id: None,
+            has_more_history: true,
+            initial_history_retry_attempted: false,
+            connection_state: None,
+            connection_was_waiting: false,
         },
     );
     if show_wizard {
@@ -322,6 +346,9 @@ fn start_account(state: &Rc<ApplicationState>, account_id: String, show_wizard: 
 fn process_update(state: &Rc<ApplicationState>, account_id: &str, update: Value) {
     let update_type = update.get("@type").and_then(Value::as_str);
     process_message_update(state, account_id, &update);
+    if update_type == Some("updateConnectionState") {
+        process_connection_state(state, account_id, &update);
+    }
 
     if update_type == Some("chats")
         && update.get("@extra").and_then(Value::as_str) == Some("adwagram-initial-chat-list")
@@ -371,6 +398,9 @@ fn process_update(state: &Rc<ApplicationState>, account_id: &str, update: Value)
             }
             Some("adwagram-initial-chat-list") => {
                 eprintln!("TDLib getChats request completed ({account_id})");
+            }
+            Some(extra) if extra.starts_with("adwagram-open-chat:") => {
+                process_open_chat_response(state, account_id, extra);
             }
             _ => {}
         }
@@ -566,6 +596,8 @@ fn process_update(state: &Rc<ApplicationState>, account_id: &str, update: Value)
             .unwrap_or(&fallback_message);
         let is_search_request =
             request.is_some_and(|request| request.starts_with("adwagram-search-"));
+        let is_history_request =
+            request.is_some_and(|request| request.starts_with("adwagram-history:"));
         if let Some(request) = request {
             let mut sessions = state.sessions.borrow_mut();
             if let Some(session) = sessions.get_mut(account_id) {
@@ -592,16 +624,37 @@ fn process_update(state: &Rc<ApplicationState>, account_id: &str, update: Value)
             eprintln!("TDLib loadChats reached the end of the list ({account_id}): {message}");
         } else if is_search_request {
             eprintln!("TDLib chat search failed ({account_id}, code={code:?}): {message}");
+        } else if is_history_request {
+            eprintln!("TDLib chat history failed ({account_id}, code={code:?}): {message}");
         } else {
             eprintln!("Errore TDLib ({account_id}, request={request:?}, code={code:?}): {message}");
         }
+        let history_error_handled = if is_history_request {
+            request
+                .and_then(parse_history_request)
+                .is_some_and(|request| process_history_error(state, account_id, request, code))
+        } else {
+            false
+        };
+        let suppress_history_error =
+            is_history_request && (!history_error_handled || code == Some(404));
+        let show_search_error = is_search_request
+            && code != Some(404)
+            && request.is_some_and(|request| is_current_search_request(state, account_id, request));
+        let is_active_account = state.active_account_id.borrow().as_str() == account_id;
+        let is_visible_wizard = state.wizard_account_id.borrow().as_deref() == Some(account_id);
         if !(code == Some(404) && request == Some("adwagram-load-chats"))
-            && !is_search_request
-            && state.active_account_id.borrow().as_str() == account_id
+            && !suppress_history_error
+            && (!is_search_request || show_search_error)
+            && (is_active_account || is_visible_wizard)
         {
-            if let Some(session) = state.sessions.borrow().get(account_id) {
-                let message = telegram_error_message(code, message);
-                session.wizard.show_error(&message);
+            let message = telegram_error_message(code, message);
+            if !is_search_request && is_visible_wizard {
+                if let Some(session) = state.sessions.borrow().get(account_id) {
+                    session.wizard.show_error(&message);
+                }
+            } else {
+                state.main_view.show_toast(&message);
             }
         }
     }
@@ -627,10 +680,20 @@ fn handle_chat_selection(state: &Rc<ApplicationState>, selection: Option<(i64, S
         }
     }
 
-    if let Some(session) = state.sessions.borrow_mut().get_mut(&account_id) {
+    let history_generation = if let Some(session) = state.sessions.borrow_mut().get_mut(&account_id)
+    {
         session.open_chat_id = selected_chat_id;
         session.message_store.clear();
-    }
+        session.history_generation = session.history_generation.wrapping_add(1);
+        session.history_request_id = None;
+        session.history_request_is_older = false;
+        session.oldest_message_id = None;
+        session.has_more_history = true;
+        session.initial_history_retry_attempted = false;
+        session.history_generation
+    } else {
+        return;
+    };
 
     let Some((chat_id, _)) = selection else {
         return;
@@ -639,19 +702,203 @@ fn handle_chat_selection(state: &Rc<ApplicationState>, selection: Option<(i64, S
         return;
     };
 
-    if let Err(error) = client.send(json!({"@type": "openChat", "chat_id": chat_id})) {
+    if let Err(error) = client.send(json!({
+        "@type": "openChat",
+        "@extra": format!("adwagram-open-chat:{chat_id}:{history_generation}"),
+        "chat_id": chat_id
+    })) {
         eprintln!("Impossibile aprire la conversazione: {error}");
     }
+}
+
+fn process_open_chat_response(state: &Rc<ApplicationState>, account_id: &str, extra: &str) {
+    let Some((chat_id, generation)) = extra.strip_prefix("adwagram-open-chat:").and_then(|value| {
+        let mut parts = value.split(':');
+        let chat_id = parts.next()?.parse::<i64>().ok()?;
+        let generation = parts.next()?.parse::<u64>().ok()?;
+        Some((chat_id, generation))
+    }) else {
+        eprintln!("TDLib openChat response had no valid correlation data ({account_id})");
+        return;
+    };
+    let is_current_chat = state
+        .sessions
+        .borrow()
+        .get(account_id)
+        .is_some_and(|session| {
+            session.open_chat_id == Some(chat_id) && session.history_generation == generation
+        });
+    if is_current_chat {
+        eprintln!("TDLib openChat accepted ({account_id}); requesting initial history");
+        request_chat_history(state, account_id, chat_id, false);
+    }
+}
+
+fn is_current_search_request(
+    state: &Rc<ApplicationState>,
+    account_id: &str,
+    request: &str,
+) -> bool {
+    let sessions = state.sessions.borrow();
+    let Some(session) = sessions.get(account_id) else {
+        return false;
+    };
+    if let Some(generation) = request
+        .strip_prefix("adwagram-search-local:")
+        .or_else(|| request.strip_prefix("adwagram-search-server:"))
+        .and_then(|generation| generation.parse::<u64>().ok())
+    {
+        return generation == session.search_generation;
+    }
+    request
+        .strip_prefix("adwagram-search-chat:")
+        .and_then(|chat_id| chat_id.parse::<i64>().ok())
+        .is_some_and(|chat_id| {
+            session.local_search_ids.contains(&chat_id)
+                || session.server_search_ids.contains(&chat_id)
+        })
+}
+
+fn process_connection_state(state: &Rc<ApplicationState>, account_id: &str, update: &Value) {
+    let Some(connection_state) = update
+        .pointer("/state/@type")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    else {
+        return;
+    };
+    let (previous_state, connection_restored) = {
+        let mut sessions = state.sessions.borrow_mut();
+        let Some(session) = sessions.get_mut(account_id) else {
+            return;
+        };
+        let previous_state = session.connection_state.replace(connection_state.clone());
+        if connection_state == "connectionStateWaitingForNetwork" {
+            session.connection_was_waiting = true;
+        }
+        let connection_restored =
+            connection_state == "connectionStateReady" && session.connection_was_waiting;
+        if connection_restored {
+            session.connection_was_waiting = false;
+        }
+        (
+            (previous_state != Some(connection_state.clone())).then_some(previous_state),
+            connection_restored,
+        )
+    };
+    let Some(previous_state) = previous_state else {
+        return;
+    };
+    eprintln!(
+        "TDLib connection state ({account_id}): {} -> {connection_state}",
+        previous_state.as_deref().unwrap_or("unknown")
+    );
+    if state.active_account_id.borrow().as_str() != account_id
+        && state.wizard_account_id.borrow().as_deref() != Some(account_id)
+    {
+        return;
+    }
+    match connection_state.as_str() {
+        "connectionStateWaitingForNetwork" => show_account_notice(
+            state,
+            account_id,
+            &gettext("Waiting for a network connection"),
+        ),
+        "connectionStateReady" if connection_restored => {
+            show_account_notice(
+                state,
+                account_id,
+                &gettext("Connection to Telegram restored"),
+            );
+        }
+        _ => {}
+    }
+}
+
+fn show_account_notice(state: &Rc<ApplicationState>, account_id: &str, message: &str) {
+    if state.wizard_account_id.borrow().as_deref() == Some(account_id) {
+        if let Some(session) = state.sessions.borrow().get(account_id) {
+            session.wizard.show_error(message);
+        }
+    } else {
+        state.main_view.show_toast(message);
+    }
+}
+
+fn request_older_history(state: &Rc<ApplicationState>) {
+    let account_id = state.active_account_id.borrow().clone();
+    let chat_id = state
+        .sessions
+        .borrow()
+        .get(&account_id)
+        .and_then(|session| session.open_chat_id);
+    if let Some(chat_id) = chat_id {
+        request_chat_history(state, &account_id, chat_id, true);
+    }
+}
+
+fn request_chat_history(
+    state: &Rc<ApplicationState>,
+    account_id: &str,
+    chat_id: i64,
+    older_page: bool,
+) {
+    let request = {
+        let mut sessions = state.sessions.borrow_mut();
+        let Some(session) = sessions.get_mut(account_id) else {
+            return;
+        };
+        if session.open_chat_id != Some(chat_id)
+            || session.history_request_id.is_some()
+            || (older_page && !session.has_more_history)
+        {
+            return;
+        }
+        let from_message_id = if older_page {
+            let Some(message_id) = session.oldest_message_id else {
+                return;
+            };
+            message_id
+        } else {
+            0
+        };
+        session.next_history_request_id = session.next_history_request_id.wrapping_add(1);
+        let request_id = session.next_history_request_id;
+        session.history_request_id = Some(request_id);
+        session.history_request_is_older = older_page;
+        Some((
+            session.client.clone(),
+            session.history_generation,
+            request_id,
+            from_message_id,
+            if older_page { 40 } else { 50 },
+        ))
+    };
+    let Some((Some(client), generation, request_id, from_message_id, limit)) = request else {
+        if let Some(session) = state.sessions.borrow_mut().get_mut(account_id) {
+            session.history_request_id = None;
+        }
+        return;
+    };
+    let extra = format!("adwagram-history:{chat_id}:{generation}:{request_id}");
+    eprintln!(
+        "TDLib history request ({account_id}): request={request_id}, older_page={older_page}, limit={limit}, from_message_id={from_message_id}"
+    );
     if let Err(error) = client.send(json!({
         "@type": "getChatHistory",
-        "@extra": format!("adwagram-history:{chat_id}"),
+        "@extra": extra,
         "chat_id": chat_id,
-        "from_message_id": 0,
+        "from_message_id": from_message_id,
         "offset": 0,
-        "limit": 50,
+        "limit": limit,
         "only_local": false
     })) {
-        eprintln!("Impossibile caricare la cronologia: {error}");
+        if let Some(session) = state.sessions.borrow_mut().get_mut(account_id) {
+            if session.history_request_id == Some(request_id) {
+                session.history_request_id = None;
+            }
+        }
+        eprintln!("Impossibile caricare la cronologia della chat: {error}");
     }
 }
 
@@ -995,25 +1242,48 @@ fn process_user_response(state: &Rc<ApplicationState>, account_id: &str, update:
 }
 
 fn process_history_response(state: &Rc<ApplicationState>, account_id: &str, update: &Value) {
-    let Some(chat_id) = update
+    let Some((chat_id, generation, request_id)) = update
         .get("@extra")
         .and_then(Value::as_str)
-        .and_then(|extra| extra.strip_prefix("adwagram-history:"))
-        .and_then(|id| id.parse::<i64>().ok())
+        .and_then(parse_history_request)
     else {
+        eprintln!("TDLib chat history response missing correlation metadata ({account_id})");
         return;
     };
     let Some(raw_messages) = update.get("messages").and_then(Value::as_array) else {
+        eprintln!("TDLib returned an invalid chat history payload ({account_id})");
+        let request_cleared =
+            process_history_error(state, account_id, (chat_id, generation, request_id), None);
+        if request_cleared && state.active_account_id.borrow().as_str() == account_id {
+            state
+                .main_view
+                .show_toast(&gettext("Could not load chat history"));
+        }
         return;
     };
-    let (message_ids, requested_users, messages) = {
+    let (message_ids, requested_users, messages, prepend, retry_initial) = {
         let mut sessions = state.sessions.borrow_mut();
         let Some(session) = sessions.get_mut(account_id) else {
             return;
         };
-        if session.open_chat_id != Some(chat_id) {
+        if session.open_chat_id != Some(chat_id)
+            || session.history_generation != generation
+            || session.history_request_id != Some(request_id)
+        {
+            eprintln!("TDLib history response ignored ({account_id}): stale request={request_id}");
             return;
         }
+        let prepend = session.history_request_is_older;
+        let requested_limit = if prepend { 40 } else { 50 };
+        let retry_initial = should_retry_initial_history(
+            prepend,
+            raw_messages.len(),
+            session.initial_history_retry_attempted,
+        );
+        if retry_initial {
+            session.initial_history_retry_attempted = true;
+        }
+        session.history_request_id = None;
         let mut message_ids = Vec::new();
         let mut requested_users = Vec::new();
         for raw_message in raw_messages {
@@ -1026,17 +1296,95 @@ fn process_history_response(state: &Rc<ApplicationState>, account_id: &str, upda
             }
             session.message_store.upsert(message);
         }
+        let ordered_messages = session.message_store.ordered();
+        session.oldest_message_id = ordered_messages.first().map(|message| message.id);
+        session.has_more_history = raw_messages.len() >= requested_limit;
+        eprintln!(
+            "TDLib history response applied ({account_id}): request={request_id}, received={}, loaded={}, older_page={prepend}, has_more={}",
+            raw_messages.len(),
+            ordered_messages.len(),
+            session.has_more_history
+        );
         (
             message_ids,
             requested_users,
-            session.message_store.ordered(),
+            ordered_messages,
+            prepend,
+            retry_initial,
         )
     };
     request_sender_users(state, account_id, requested_users);
     if state.active_account_id.borrow().as_str() == account_id {
-        state.main_view.set_messages(chat_id, &messages);
+        state
+            .main_view
+            .set_history_messages(chat_id, &messages, prepend);
     }
     mark_messages_viewed(state, account_id, chat_id, message_ids);
+    if retry_initial {
+        eprintln!(
+            "TDLib initial history returned one message ({account_id}); retrying once after synchronization"
+        );
+        let weak_state = Rc::downgrade(state);
+        let account_id = account_id.to_owned();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
+            let Some(state) = weak_state.upgrade() else {
+                return;
+            };
+            let is_current_chat = state
+                .sessions
+                .borrow()
+                .get(&account_id)
+                .is_some_and(|session| {
+                    session.open_chat_id == Some(chat_id)
+                        && session.history_generation == generation
+                        && session.initial_history_retry_attempted
+                });
+            if is_current_chat {
+                request_chat_history(&state, &account_id, chat_id, false);
+            }
+        });
+    }
+}
+
+fn should_retry_initial_history(
+    is_older_page: bool,
+    received_count: usize,
+    already_retried: bool,
+) -> bool {
+    !is_older_page && received_count == 1 && !already_retried
+}
+
+fn parse_history_request(extra: &str) -> Option<(i64, u64, u64)> {
+    let mut parts = extra.strip_prefix("adwagram-history:")?.split(':');
+    Some((
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+    ))
+}
+
+fn process_history_error(
+    state: &Rc<ApplicationState>,
+    account_id: &str,
+    request: (i64, u64, u64),
+    code: Option<i64>,
+) -> bool {
+    let (chat_id, generation, request_id) = request;
+    let mut sessions = state.sessions.borrow_mut();
+    let Some(session) = sessions.get_mut(account_id) else {
+        return false;
+    };
+    if session.open_chat_id != Some(chat_id)
+        || session.history_generation != generation
+        || session.history_request_id != Some(request_id)
+    {
+        return false;
+    }
+    session.history_request_id = None;
+    if code == Some(404) {
+        session.has_more_history = false;
+    }
+    true
 }
 
 fn process_new_message(state: &Rc<ApplicationState>, account_id: &str, update: &Value) {
@@ -1431,7 +1779,10 @@ use libadwaita::glib;
 
 #[cfg(test)]
 mod tests {
-    use super::{account_username, telegram_error_message};
+    use super::{
+        account_username, parse_history_request, should_retry_initial_history,
+        telegram_error_message,
+    };
     use serde_json::json;
 
     #[test]
@@ -1483,5 +1834,23 @@ mod tests {
             telegram_error_message(Some(400), "PHONE_NUMBER_INVALID"),
             "Telegram error 400: PHONE_NUMBER_INVALID"
         );
+    }
+
+    #[test]
+    fn parses_history_page_correlation_ids() {
+        assert_eq!(
+            parse_history_request("adwagram-history:42:3:8"),
+            Some((42, 3, 8))
+        );
+        assert_eq!(parse_history_request("adwagram-history:42"), None);
+        assert_eq!(parse_history_request("adwagram-history:bad:3:8"), None);
+    }
+
+    #[test]
+    fn retries_a_single_message_initial_history_only_once() {
+        assert!(should_retry_initial_history(false, 1, false));
+        assert!(!should_retry_initial_history(false, 1, true));
+        assert!(!should_retry_initial_history(false, 2, false));
+        assert!(!should_retry_initial_history(true, 1, false));
     }
 }

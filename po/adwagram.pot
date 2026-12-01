@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: adwagram 0.1.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-01 12:31+0100\n"
+"POT-Creation-Date: 2026-12-01 12:41+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -17,49 +17,61 @@ msgstr ""
 "Content-Type: text/plain; charset=CHARSET\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: src/main.rs:117
+#: src/main.rs:125
 msgid "Could not select an account."
 msgstr ""
 
-#: src/main.rs:230
+#: src/main.rs:244
 msgid "AdwaGram contributors"
 msgstr ""
 
-#: src/main.rs:277
+#: src/main.rs:291
 #, rust-format
 msgid "Could not initialize TDLib: {error}"
 msgstr ""
 
-#: src/main.rs:562
+#: src/main.rs:587
 msgid "Unexpected TDLib error"
 msgstr ""
 
-#: src/main.rs:1184 src/main.rs:1189
+#: src/main.rs:769
+msgid "Waiting for a network connection"
+msgstr ""
+
+#: src/main.rs:775
+msgid "Connection to Telegram restored"
+msgstr ""
+
+#: src/main.rs:1220
+msgid "Could not load chat history"
+msgstr ""
+
+#: src/main.rs:1439 src/main.rs:1444
 msgid "Unknown sender"
 msgstr ""
 
-#: src/main.rs:1277
+#: src/main.rs:1532
 msgid ""
 "Telegram rejected this login attempt with UPDATE_APP_TO_LOGIN (406). It "
 "requires a client update before login can continue."
 msgstr ""
 
-#: src/main.rs:1285
+#: src/main.rs:1540
 #, rust-format
 msgid "Telegram error {code}: {message}"
 msgstr ""
 
-#: src/main.rs:1289
+#: src/main.rs:1544
 #, rust-format
 msgid "Telegram error: {message}"
 msgstr ""
 
-#: src/main.rs:1417
+#: src/main.rs:1672
 msgid "Could not start AdwaGram"
 msgstr ""
 
 #: src/telegram/accounts.rs:60 src/telegram/accounts.rs:67
-#: src/telegram/client.rs:87 src/telegram/client.rs:94
+#: src/telegram/client.rs:89 src/telegram/client.rs:96
 #, rust-format
 msgid "Could not create {path}: {error}"
 msgstr ""
@@ -104,41 +116,41 @@ msgstr ""
 msgid "Could not update {path}: {error}"
 msgstr ""
 
-#: src/telegram/client.rs:71
+#: src/telegram/client.rs:73
 msgid "TG_API_ID is not set"
 msgstr ""
 
-#: src/telegram/client.rs:73
+#: src/telegram/client.rs:75
 msgid "TG_API_ID must be an integer"
 msgstr ""
 
-#: src/telegram/client.rs:75
+#: src/telegram/client.rs:77
 msgid "TG_API_ID must be positive"
 msgstr ""
 
-#: src/telegram/client.rs:79
+#: src/telegram/client.rs:81
 msgid "TG_API_HASH is not set"
 msgstr ""
 
-#: src/telegram/client.rs:81
+#: src/telegram/client.rs:83
 msgid "TG_API_HASH cannot be empty"
 msgstr ""
 
-#: src/telegram/client.rs:254
+#: src/telegram/client.rs:267
 #, rust-format
 msgid "Could not start td_receive: {error}"
 msgstr ""
 
-#: src/telegram/client.rs:271
+#: src/telegram/client.rs:287
 msgid "TDLib did not return a valid client ID"
 msgstr ""
 
-#: src/telegram/client.rs:284
+#: src/telegram/client.rs:300
 #, rust-format
 msgid "TDLib runtime is unavailable: {error}"
 msgstr ""
 
-#: src/telegram/client.rs:314
+#: src/telegram/client.rs:343
 #, rust-format
 msgid "TDLib channel is unavailable: {error}"
 msgstr ""
@@ -224,15 +236,15 @@ msgstr ""
 msgid "Unsupported message"
 msgstr ""
 
-#: src/ui/chat_view.rs:116
+#: src/ui/chat_view.rs:190
 msgid "Sending"
 msgstr ""
 
-#: src/ui/chat_view.rs:117
+#: src/ui/chat_view.rs:191
 msgid "Sent"
 msgstr ""
 
-#: src/ui/chat_view.rs:118
+#: src/ui/chat_view.rs:192
 msgid "Failed"
 msgstr ""
 
@@ -244,7 +256,7 @@ msgstr ""
 msgid "Sign in with QR code"
 msgstr ""
 
-#: src/ui/login_wizard.rs:188 src/ui/window.rs:107
+#: src/ui/login_wizard.rs:188 src/ui/window.rs:108
 msgid "Welcome to AdwaGram"
 msgstr ""
 
@@ -380,7 +392,7 @@ msgid ""
 "TDLib is unavailable. Check TG_API_ID and TG_API_HASH, then restart the app."
 msgstr ""
 
-#: src/ui/preferences.rs:27 src/ui/window.rs:55
+#: src/ui/preferences.rs:27 src/ui/window.rs:56
 msgid "Preferences"
 msgstr ""
 
@@ -452,51 +464,51 @@ msgstr ""
 msgid "Sign in to another Telegram account."
 msgstr ""
 
-#: src/ui/preferences.rs:222 src/ui/window.rs:56
+#: src/ui/preferences.rs:222 src/ui/window.rs:57
 msgid "Add account"
 msgstr ""
 
-#: src/ui/window.rs:57
+#: src/ui/window.rs:58
 msgid "About AdwaGram"
 msgstr ""
 
-#: src/ui/window.rs:64
+#: src/ui/window.rs:65
 msgid "Main menu"
 msgstr ""
 
-#: src/ui/window.rs:71 src/ui/window.rs:270
+#: src/ui/window.rs:72 src/ui/window.rs:273
 msgid "No chats to show yet."
 msgstr ""
 
-#: src/ui/window.rs:82
+#: src/ui/window.rs:83
 msgid "Search by name, surname or @username..."
 msgstr ""
 
-#: src/ui/window.rs:97
+#: src/ui/window.rs:98
 msgid "Chats"
 msgstr ""
 
-#: src/ui/window.rs:102 src/ui/window.rs:191 src/ui/window.rs:343
-#: src/ui/window.rs:478
+#: src/ui/window.rs:103 src/ui/window.rs:194 src/ui/window.rs:346
+#: src/ui/window.rs:502
 msgid "Select a chat"
 msgstr ""
 
-#: src/ui/window.rs:109
+#: src/ui/window.rs:110
 msgid "Choose a conversation from the sidebar to get started."
 msgstr ""
 
-#: src/ui/window.rs:121
+#: src/ui/window.rs:122
 msgid "Write a message..."
 msgstr ""
 
-#: src/ui/window.rs:127
+#: src/ui/window.rs:128
 msgid "Send"
 msgstr ""
 
-#: src/ui/window.rs:159
+#: src/ui/window.rs:160
 msgid "Conversation"
 msgstr ""
 
-#: src/ui/window.rs:272
+#: src/ui/window.rs:275
 msgid "No conversations found."
 msgstr ""

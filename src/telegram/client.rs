@@ -4,6 +4,7 @@ use std::error::Error;
 use std::ffi::{CStr, CString};
 use std::fmt;
 use std::fs;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -22,6 +23,7 @@ pub struct Client {
 
 pub struct TdlibRuntime {
     requests: Sender<RuntimeCommand>,
+    receive_thread: Option<thread::JoinHandle<()>>,
 }
 
 enum RuntimeCommand {
@@ -150,7 +152,7 @@ impl TdlibRuntime {
     pub fn new() -> Result<Self, ClientError> {
         configure_tdlib_logging();
         let (requests, requests_rx) = async_channel::unbounded();
-        thread::Builder::new()
+        let receive_thread = thread::Builder::new()
             .name("tdlib-receive".into())
             .spawn(move || {
                 eprintln!("TDLib td_receive thread started");
@@ -243,8 +245,19 @@ impl TdlibRuntime {
                         eprintln!("Risposta TDLib senza @client_id");
                         continue;
                     };
-                    if handle_response(client_id, response, &mut clients) {
-                        clients.remove(&client_id);
+                    match catch_unwind(AssertUnwindSafe(|| {
+                        handle_response(client_id, response, &mut clients)
+                    })) {
+                        Ok(true) => {
+                            clients.remove(&client_id);
+                        }
+                        Ok(false) => {}
+                        Err(_) => {
+                            eprintln!(
+                                "Panico durante la gestione di una risposta TDLib per client {client_id}; chiudo il client"
+                            );
+                            clients.remove(&client_id);
+                        }
                     }
                 }
                 eprintln!("TDLib td_receive thread stopped");
@@ -256,7 +269,10 @@ impl TdlibRuntime {
                 ))
             })?;
 
-        Ok(Self { requests })
+        Ok(Self {
+            requests,
+            receive_thread: Some(receive_thread),
+        })
     }
 
     pub fn create_client(
@@ -299,6 +315,19 @@ impl TdlibRuntime {
 impl Drop for TdlibRuntime {
     fn drop(&mut self) {
         let _ = self.requests.try_send(RuntimeCommand::Shutdown);
+        let Some(receive_thread) = self.receive_thread.take() else {
+            return;
+        };
+        let joiner = thread::Builder::new()
+            .name("tdlib-receive-join".into())
+            .spawn(move || {
+                if receive_thread.join().is_err() {
+                    eprintln!("Il thread td_receive è terminato con un panic");
+                }
+            });
+        if let Err(error) = joiner {
+            eprintln!("Impossibile attendere la chiusura del thread td_receive: {error}");
+        }
     }
 }
 
@@ -473,8 +502,13 @@ fn send_to_tdlib(client_id: i32, request: Value) -> Result<(), Box<dyn Error + S
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize_authorization_state, tdlib_parameters_are_ready, TdlibParameters};
+    use super::{
+        handle_response, normalize_authorization_state, tdlib_parameters_are_ready, RuntimeClient,
+        TdlibParameters,
+    };
+    use async_channel::unbounded;
     use serde_json::json;
+    use std::collections::{HashMap, VecDeque};
     use std::path::PathBuf;
 
     #[test]
@@ -551,6 +585,42 @@ mod tests {
         assert_eq!(
             legacy_parameters["@extra"].as_str(),
             Some("adwagram-set-tdlib-parameters")
+        );
+    }
+
+    #[test]
+    fn forwards_correlated_tdlib_errors_to_the_update_channel() {
+        let (updates, receiver) = unbounded();
+        let mut clients = HashMap::from([(
+            7,
+            RuntimeClient {
+                parameters: TdlibParameters {
+                    api_id: 1,
+                    api_hash: "test-hash".into(),
+                    database_directory: PathBuf::from("/tmp/adwagram-db"),
+                    files_directory: PathBuf::from("/tmp/adwagram-files"),
+                    system_language_code: "en".into(),
+                },
+                updates,
+                pending_requests: VecDeque::new(),
+                parameters_sent: true,
+                legacy_parameters_tried: false,
+                initialized: true,
+            },
+        )]);
+        let error = json!({
+            "@type": "error",
+            "@extra": "adwagram-history:42:3:8",
+            "code": 400,
+            "message": "Invalid history request"
+        });
+
+        assert!(!handle_response(7, error.clone(), &mut clients));
+        assert_eq!(
+            receiver
+                .try_recv()
+                .expect("error update should be forwarded"),
+            error
         );
     }
 }

@@ -8,7 +8,8 @@ use gtk4::{
     ScrolledWindow, SearchEntry, SelectionMode,
 };
 use libadwaita::{
-    HeaderBar, NavigationPage, NavigationSplitView, StatusPage, ToolbarView, WindowTitle,
+    HeaderBar, NavigationPage, NavigationSplitView, StatusPage, Toast, ToastOverlay, ToolbarView,
+    WindowTitle,
 };
 
 use crate::i18n::gettext;
@@ -24,7 +25,7 @@ type SearchHandler = Rc<dyn Fn(String, usize, bool)>;
 type SidebarRefresh = Rc<dyn Fn() -> usize>;
 
 pub struct MainView {
-    pub widget: NavigationSplitView,
+    pub widget: ToastOverlay,
     chat_list: ListBox,
     chats: Rc<RefCell<Vec<ChatItem>>>,
     search_results: Rc<RefCell<Vec<ChatItem>>>,
@@ -166,6 +167,8 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
         .min_sidebar_width(260.0)
         .max_sidebar_width(360.0)
         .build();
+    let toast_overlay = ToastOverlay::new();
+    toast_overlay.set_child(Some(&split_view));
 
     let rows = Rc::new(RefCell::new(HashMap::<i64, ChatRow>::new()));
     let selected_chat_id = Rc::new(Cell::new(None));
@@ -401,7 +404,7 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
     search_entry.add_controller(key_controller);
 
     MainView {
-        widget: split_view.clone(),
+        widget: toast_overlay,
         chat_list,
         chats,
         search_results,
@@ -452,6 +455,27 @@ impl MainView {
         if self.selected_chat_id.get() == Some(chat_id) {
             self.chat_view.set_messages(messages);
         }
+    }
+
+    pub fn set_history_messages(&self, chat_id: i64, messages: &[MessageItem], prepend: bool) {
+        if self.selected_chat_id.get() == Some(chat_id) {
+            if prepend {
+                self.chat_view.prepend_messages(messages);
+            } else {
+                self.chat_view.set_messages(messages);
+            }
+        }
+    }
+
+    pub fn set_load_older_handler<F>(&self, handler: F)
+    where
+        F: Fn() + 'static,
+    {
+        self.chat_view.set_load_older_handler(handler);
+    }
+
+    pub fn show_toast(&self, message: &str) {
+        self.widget.add_toast(Toast::new(message));
     }
 
     pub fn set_chats(&self, chats: &[ChatItem]) {
