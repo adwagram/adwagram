@@ -12,6 +12,7 @@ pub struct ChatItem {
     pub first_name: String,
     pub last_name: String,
     pub username: String,
+    pub avatar_path: Option<String>,
     pub last_message_preview: String,
     pub last_message_id: Option<i64>,
     pub unread_count: i32,
@@ -48,6 +49,7 @@ impl ChatItem {
             first_name: String::new(),
             last_name: String::new(),
             username: String::new(),
+            avatar_path: chat_avatar_path(chat),
             last_message_preview: message_preview(chat.get("last_message")),
             last_message_id: chat
                 .get("last_message")
@@ -86,6 +88,7 @@ impl ChatItem {
             first_name: String::new(),
             last_name: String::new(),
             username: String::new(),
+            avatar_path: None,
             last_message_preview: gettext("No messages yet"),
             last_message_id: None,
             unread_count: 0,
@@ -224,6 +227,26 @@ impl ChatStore {
                     .get("last_read_outbox_message_id")
                     .and_then(Value::as_i64)
                     .unwrap_or_default();
+            }
+            Some("updateChatNotificationSettings") => {
+                let Some(chat) = self.chat_for_update(update) else {
+                    return false;
+                };
+                chat.is_muted = update
+                    .pointer("/notification_settings/mute_for")
+                    .and_then(Value::as_i64)
+                    .is_some_and(|mute_for| mute_for > 0);
+            }
+            Some("updateChatPhoto") => {
+                let Some(chat) = self.chat_for_update(update) else {
+                    return false;
+                };
+                chat.avatar_path = update
+                    .get("photo")
+                    .and_then(|photo| photo.pointer("/small/local/path"))
+                    .and_then(Value::as_str)
+                    .filter(|path| !path.is_empty())
+                    .map(str::to_owned);
             }
             Some("updateUser") => {
                 let Some(user) = update.get("user") else {
@@ -400,6 +423,13 @@ fn apply_user_profile(chat: &mut ChatItem, user: &UserProfile) {
     chat.first_name.clone_from(&user.first_name);
     chat.last_name.clone_from(&user.last_name);
     chat.username.clone_from(&user.username);
+}
+
+fn chat_avatar_path(chat: &Value) -> Option<String> {
+    chat.pointer("/photo/small/local/path")
+        .and_then(Value::as_str)
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
 }
 
 fn private_user_id(chat: &Value) -> Option<i64> {
@@ -633,6 +663,46 @@ mod tests {
         assert_eq!(chat.last_read_inbox_message_id, 15);
         assert_eq!(chat.last_read_outbox_message_id, 19);
         assert!(chat.is_pinned);
+    }
+
+    #[test]
+    fn tracks_notification_mute_state_and_local_chat_avatar() {
+        let mut store = ChatStore::default();
+        store.apply_update(&json!({
+            "@type": "updateNewChat",
+            "chat": {
+                "id": 5,
+                "title": "Conversation",
+                "positions": [{
+                    "list": {"@type": "chatListMain"},
+                    "order": 10
+                }],
+                "notification_settings": {"mute_for": 0},
+                "photo": {
+                    "small": {
+                        "local": {"path": "/tmp/avatar.png"}
+                    }
+                }
+            }
+        }));
+
+        let chat = store.get(5).expect("chat should be present");
+        assert!(!chat.is_muted);
+        assert_eq!(chat.avatar_path.as_deref(), Some("/tmp/avatar.png"));
+
+        store.apply_update(&json!({
+            "@type": "updateChatNotificationSettings",
+            "chat_id": 5,
+            "notification_settings": {"mute_for": 60}
+        }));
+        assert!(store.get(5).unwrap().is_muted);
+
+        store.apply_update(&json!({
+            "@type": "updateChatNotificationSettings",
+            "chat_id": 5,
+            "notification_settings": {"mute_for": 0}
+        }));
+        assert!(!store.get(5).unwrap().is_muted);
     }
 
     #[test]

@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: AdwaGram 0.1.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-01 14:23+0100\n"
+"POT-Creation-Date: 2026-12-01 14:34+0100\n"
 "PO-Revision-Date: 2026-12-01 11:15+0100\n"
 "Last-Translator: AdwaGram contributors\n"
 "Language-Team: Italian\n"
@@ -12,60 +12,64 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: src/main.rs:142
+#: src/main.rs:145
 msgid "Could not select an account."
 msgstr "Impossibile selezionare un account."
 
-#: src/main.rs:287
+#: src/main.rs:316
 msgid "AdwaGram contributors"
 msgstr "Collaboratori di AdwaGram"
 
-#: src/main.rs:334
+#: src/main.rs:363
 #, rust-format
 msgid "Could not initialize TDLib: {error}"
 msgstr "Impossibile inizializzare TDLib: {error}"
 
-#: src/main.rs:589 src/main.rs:2473
+#: src/main.rs:620 src/main.rs:2590
 msgid "Disconnecting from Telegram…"
 msgstr "Disconnessione da Telegram…"
 
-#: src/main.rs:592
+#: src/main.rs:623
 msgid "Closing the Telegram session…"
 msgstr "Chiusura della sessione Telegram…"
 
-#: src/main.rs:643
+#: src/main.rs:674
 msgid "Unexpected TDLib error"
 msgstr "Errore TDLib imprevisto"
 
-#: src/main.rs:880
+#: src/main.rs:916
 msgid "Waiting for a network connection"
 msgstr "In attesa di una connessione di rete"
 
-#: src/main.rs:886
+#: src/main.rs:922
 msgid "Connection to Telegram restored"
 msgstr "Connessione a Telegram ripristinata"
 
-#: src/main.rs:1536
+#: src/main.rs:1574
 msgid "Could not delete the message."
 msgstr "Impossibile eliminare il messaggio."
 
-#: src/main.rs:1556
+#: src/main.rs:1594
 msgid "Could not forward the message."
 msgstr "Impossibile inoltrare il messaggio."
 
-#: src/main.rs:1558
+#: src/main.rs:1596
 msgid "Message forwarded."
 msgstr "Messaggio inoltrato."
 
-#: src/main.rs:1795
+#: src/main.rs:1833
 msgid "Could not load chat history"
 msgstr "Impossibile caricare la cronologia della chat"
 
-#: src/main.rs:2133 src/main.rs:2138
+#: src/main.rs:2033 src/main.rs:2040 src/main.rs:2061
+msgid "New message"
+msgstr "Nuovo messaggio"
+
+#: src/main.rs:2250 src/main.rs:2255
 msgid "Unknown sender"
 msgstr "Mittente sconosciuto"
 
-#: src/main.rs:2343
+#: src/main.rs:2460
 msgid ""
 "Telegram rejected this login attempt with UPDATE_APP_TO_LOGIN (406). It "
 "requires a client update before login can continue."
@@ -73,29 +77,29 @@ msgstr ""
 "Telegram ha rifiutato questo tentativo di accesso con UPDATE_APP_TO_LOGIN "
 "(406). Richiede un aggiornamento del client prima di poter continuare."
 
-#: src/main.rs:2351
+#: src/main.rs:2468
 #, rust-format
 msgid "Telegram error {code}: {message}"
 msgstr "Errore Telegram {code}: {message}"
 
-#: src/main.rs:2355
+#: src/main.rs:2472
 #, rust-format
 msgid "Telegram error: {message}"
 msgstr "Errore Telegram: {message}"
 
-#: src/main.rs:2409
+#: src/main.rs:2526
 msgid "This account is currently disconnecting."
 msgstr "Questo account è in fase di disconnessione."
 
-#: src/main.rs:2452
+#: src/main.rs:2569
 msgid "This account cannot be disconnected right now."
 msgstr "Impossibile disconnettere questo account al momento."
 
-#: src/main.rs:2463
+#: src/main.rs:2580
 msgid "Could not start account disconnection."
 msgstr "Impossibile avviare la disconnessione dell'account."
 
-#: src/main.rs:2495
+#: src/main.rs:2612
 #, rust-format
 msgid ""
 "The account was logged out, but its profile could not be removed: {error}"
@@ -103,7 +107,7 @@ msgstr ""
 "L'account è stato disconnesso, ma non è stato possibile rimuovere il "
 "profilo: {error}"
 
-#: src/main.rs:2613
+#: src/main.rs:2730
 msgid "Could not start AdwaGram"
 msgstr "Impossibile avviare AdwaGram"
 
@@ -201,101 +205,101 @@ msgstr "Il runtime TDLib non è disponibile: {error}"
 msgid "TDLib channel is unavailable: {error}"
 msgstr "Il canale TDLib non è disponibile: {error}"
 
-#: src/telegram/models.rs:46 src/telegram/models.rs:84
-#: src/telegram/models.rs:183
+#: src/telegram/models.rs:47 src/telegram/models.rs:86
+#: src/telegram/models.rs:186
 msgid "Untitled chat"
 msgstr "Chat senza titolo"
 
-#: src/telegram/models.rs:89 src/telegram/models.rs:293
-#: src/telegram/models.rs:477 src/telegram/models.rs:484
+#: src/telegram/models.rs:92 src/telegram/models.rs:316
+#: src/telegram/models.rs:507 src/telegram/models.rs:514
 msgid "No messages yet"
 msgstr "Nessun messaggio"
 
-#: src/telegram/models.rs:507 src/telegram/messages.rs:445
+#: src/telegram/models.rs:537 src/telegram/messages.rs:445
 msgid "Emoji"
 msgstr "Emoji"
 
-#: src/telegram/models.rs:508 src/telegram/messages.rs:446
+#: src/telegram/models.rs:538 src/telegram/messages.rs:446
 msgid "Animation"
 msgstr "Animazione"
 
-#: src/telegram/models.rs:509 src/telegram/messages.rs:447
+#: src/telegram/models.rs:539 src/telegram/messages.rs:447
 msgid "Audio"
 msgstr "Audio"
 
-#: src/telegram/models.rs:510 src/telegram/messages.rs:448
+#: src/telegram/models.rs:540 src/telegram/messages.rs:448
 msgid "Call"
 msgstr "Chiamata"
 
-#: src/telegram/models.rs:511 src/telegram/messages.rs:449
+#: src/telegram/models.rs:541 src/telegram/messages.rs:449
 msgid "Contact"
 msgstr "Contatto"
 
-#: src/telegram/models.rs:512 src/telegram/messages.rs:450
+#: src/telegram/models.rs:542 src/telegram/messages.rs:450
 msgid "Dice"
 msgstr "Dado"
 
-#: src/telegram/models.rs:513 src/telegram/messages.rs:451
+#: src/telegram/models.rs:543 src/telegram/messages.rs:451
 msgid "File"
 msgstr "File"
 
-#: src/telegram/models.rs:514 src/telegram/messages.rs:452
+#: src/telegram/models.rs:544 src/telegram/messages.rs:452
 msgid "Game"
 msgstr "Gioco"
 
-#: src/telegram/models.rs:515 src/telegram/messages.rs:453
+#: src/telegram/models.rs:545 src/telegram/messages.rs:453
 msgid "Location"
 msgstr "Posizione"
 
-#: src/telegram/models.rs:516 src/telegram/messages.rs:454
+#: src/telegram/models.rs:546 src/telegram/messages.rs:454
 msgid "Photo"
 msgstr "Foto"
 
-#: src/telegram/models.rs:517 src/telegram/messages.rs:455
+#: src/telegram/models.rs:547 src/telegram/messages.rs:455
 msgid "Poll"
 msgstr "Sondaggio"
 
-#: src/telegram/models.rs:518 src/telegram/messages.rs:456
+#: src/telegram/models.rs:548 src/telegram/messages.rs:456
 msgid "Sticker"
 msgstr "Adesivo"
 
-#: src/telegram/models.rs:519 src/telegram/messages.rs:457
+#: src/telegram/models.rs:549 src/telegram/messages.rs:457
 msgid "Venue"
 msgstr "Luogo"
 
-#: src/telegram/models.rs:520 src/telegram/messages.rs:458
+#: src/telegram/models.rs:550 src/telegram/messages.rs:458
 msgid "Video"
 msgstr "Video"
 
-#: src/telegram/models.rs:521 src/telegram/messages.rs:459
+#: src/telegram/models.rs:551 src/telegram/messages.rs:459
 msgid "Video message"
 msgstr "Videomessaggio"
 
-#: src/telegram/models.rs:522 src/telegram/messages.rs:460
+#: src/telegram/models.rs:552 src/telegram/messages.rs:460
 msgid "Voice message"
 msgstr "Messaggio vocale"
 
-#: src/telegram/models.rs:523
+#: src/telegram/models.rs:553
 msgid "Members were added to the chat"
 msgstr "Sono stati aggiunti membri alla chat"
 
-#: src/telegram/models.rs:524 src/telegram/messages.rs:615
+#: src/telegram/models.rs:554 src/telegram/messages.rs:615
 msgid "A member joined the chat via an invite link"
 msgstr "Un membro è entrato nella chat tramite un link di invito"
 
-#: src/telegram/models.rs:526 src/telegram/messages.rs:626
+#: src/telegram/models.rs:556 src/telegram/messages.rs:626
 msgid "A member joined the chat after a join request"
 msgstr "Un membro è entrato nella chat dopo aver richiesto l'accesso"
 
-#: src/telegram/models.rs:528 src/telegram/messages.rs:640
+#: src/telegram/models.rs:558 src/telegram/messages.rs:640
 msgid "A member left the chat"
 msgstr "Un membro ha abbandonato la chat"
 
-#: src/telegram/models.rs:529 src/telegram/messages.rs:637
+#: src/telegram/models.rs:559 src/telegram/messages.rs:637
 msgid "A contact joined Telegram"
 msgstr "Un contatto si è iscritto a Telegram"
 
-#: src/telegram/models.rs:530
+#: src/telegram/models.rs:560
 msgid "Message"
 msgstr "Messaggio"
 
@@ -377,7 +381,7 @@ msgstr "Modificato"
 msgid "Reply"
 msgstr "Rispondi"
 
-#: src/ui/chat_view.rs:399 src/ui/window.rs:831
+#: src/ui/chat_view.rs:399 src/ui/window.rs:850
 msgid "Forward"
 msgstr "Inoltra"
 
@@ -425,7 +429,7 @@ msgstr "Accedi con il numero di telefono"
 msgid "Sign in with QR code"
 msgstr "Accedi con codice QR"
 
-#: src/ui/login_wizard.rs:188 src/ui/window.rs:128
+#: src/ui/login_wizard.rs:188 src/ui/window.rs:129
 msgid "Welcome to AdwaGram"
 msgstr "Benvenuto su AdwaGram"
 
@@ -565,167 +569,175 @@ msgstr ""
 "TDLib non è disponibile. Controlla TG_API_ID e TG_API_HASH, quindi riavvia "
 "l'app."
 
-#: src/ui/preferences.rs:41 src/ui/window.rs:76
+#: src/ui/preferences.rs:42 src/ui/window.rs:77
 msgid "Preferences"
 msgstr "Preferenze"
 
-#: src/ui/preferences.rs:48
+#: src/ui/preferences.rs:49
 msgid "Accounts"
 msgstr "Account"
 
-#: src/ui/preferences.rs:67
+#: src/ui/preferences.rs:68
 msgid "Appearance and Behavior"
 msgstr "Aspetto e comportamento"
 
-#: src/ui/preferences.rs:72
+#: src/ui/preferences.rs:73
 msgid "Theme"
 msgstr "Tema"
 
-#: src/ui/preferences.rs:73
+#: src/ui/preferences.rs:74
 msgid "Follow system"
 msgstr "Segui il sistema"
 
-#: src/ui/preferences.rs:74
+#: src/ui/preferences.rs:75
 msgid "Light"
 msgstr "Chiaro"
 
-#: src/ui/preferences.rs:75
+#: src/ui/preferences.rs:76
 msgid "Dark"
 msgstr "Scuro"
 
-#: src/ui/preferences.rs:97
+#: src/ui/preferences.rs:98
 msgid "Send messages by pressing Enter"
 msgstr "Invia i messaggi premendo Invio"
 
-#: src/ui/preferences.rs:99
+#: src/ui/preferences.rs:100
 msgid "Press Enter to send a message instead of inserting a new line."
 msgstr ""
 "Premi Invio per inviare un messaggio invece di inserire una nuova riga."
 
-#: src/ui/preferences.rs:131
+#: src/ui/preferences.rs:111
+msgid "Hide message content in desktop notifications"
+msgstr "Nascondi il contenuto dei messaggi nelle notifiche desktop"
+
+#: src/ui/preferences.rs:113
+msgid "Show a generic notification instead of the message text."
+msgstr "Mostra una notifica generica invece del testo del messaggio."
+
+#: src/ui/preferences.rs:144
 msgid "No accounts configured"
 msgstr "Nessun account configurato"
 
-#: src/ui/preferences.rs:132
+#: src/ui/preferences.rs:145
 msgid "Add a Telegram account to get started."
 msgstr "Aggiungi un account Telegram per iniziare."
 
-#: src/ui/preferences.rs:141
+#: src/ui/preferences.rs:154
 msgid "Active account"
 msgstr "Account attivo"
 
-#: src/ui/preferences.rs:143
+#: src/ui/preferences.rs:156
 msgid "Configured account"
 msgstr "Account configurato"
 
-#: src/ui/preferences.rs:161
+#: src/ui/preferences.rs:174
 msgid "Active"
 msgstr "Attivo"
 
-#: src/ui/preferences.rs:163
+#: src/ui/preferences.rs:176
 msgid "Activate"
 msgstr "Attiva"
 
-#: src/ui/preferences.rs:197 src/ui/preferences.rs:233
+#: src/ui/preferences.rs:210 src/ui/preferences.rs:246
 msgid "Disconnecting…"
 msgstr "Disconnessione…"
 
-#: src/ui/preferences.rs:199
+#: src/ui/preferences.rs:212
 msgid "Disconnect"
 msgstr "Disconnetti"
 
-#: src/ui/preferences.rs:243
+#: src/ui/preferences.rs:256
 msgid "Add another account"
 msgstr "Aggiungi un altro account"
 
-#: src/ui/preferences.rs:244
+#: src/ui/preferences.rs:257
 msgid "Sign in to another Telegram account."
 msgstr "Accedi a un altro account Telegram."
 
-#: src/ui/preferences.rs:248 src/ui/window.rs:77
+#: src/ui/preferences.rs:261 src/ui/window.rs:78
 msgid "Add account"
 msgstr "Aggiungi account"
 
-#: src/ui/window.rs:78
+#: src/ui/window.rs:79
 msgid "About AdwaGram"
 msgstr "Informazioni su AdwaGram"
 
-#: src/ui/window.rs:85
+#: src/ui/window.rs:86
 msgid "Main menu"
 msgstr "Menu principale"
 
-#: src/ui/window.rs:92 src/ui/window.rs:419
+#: src/ui/window.rs:93 src/ui/window.rs:420
 msgid "No chats to show yet."
 msgstr "Nessuna chat da mostrare."
 
-#: src/ui/window.rs:103
+#: src/ui/window.rs:104
 msgid "Search by name, surname or @username..."
 msgstr "Cerca per nome, cognome o @username..."
 
-#: src/ui/window.rs:118
+#: src/ui/window.rs:119
 msgid "Chats"
 msgstr "Chat"
 
-#: src/ui/window.rs:123 src/ui/window.rs:286 src/ui/window.rs:492
-#: src/ui/window.rs:724
+#: src/ui/window.rs:124 src/ui/window.rs:287 src/ui/window.rs:493
+#: src/ui/window.rs:743
 msgid "Select a chat"
 msgstr "Seleziona una chat"
 
-#: src/ui/window.rs:130
+#: src/ui/window.rs:131
 msgid "Choose a conversation from the sidebar to get started."
 msgstr "Scegli una conversazione dalla barra laterale per iniziare."
 
-#: src/ui/window.rs:142 src/ui/window.rs:806
+#: src/ui/window.rs:143 src/ui/window.rs:825
 msgid "Write a message..."
 msgstr "Scrivi un messaggio..."
 
-#: src/ui/window.rs:148 src/ui/window.rs:805
+#: src/ui/window.rs:149 src/ui/window.rs:824
 msgid "Send"
 msgstr "Invia"
 
-#: src/ui/window.rs:168 src/ui/window.rs:830 src/ui/window.rs:931
+#: src/ui/window.rs:169 src/ui/window.rs:849 src/ui/window.rs:950
 msgid "Cancel"
 msgstr "Annulla"
 
-#: src/ui/window.rs:248
+#: src/ui/window.rs:249
 msgid "Conversation"
 msgstr "Conversazione"
 
-#: src/ui/window.rs:421 src/ui/window.rs:841
+#: src/ui/window.rs:422 src/ui/window.rs:860
 msgid "No conversations found."
 msgstr "Nessuna conversazione trovata."
 
-#: src/ui/window.rs:633
+#: src/ui/window.rs:652
 #, rust-format
 msgid "Replying to {sender}: {text}"
 msgstr "In risposta a {sender}: {text}"
 
-#: src/ui/window.rs:647
+#: src/ui/window.rs:666
 #, rust-format
 msgid "Editing message {id}"
 msgstr "Modifica del messaggio {id}"
 
-#: src/ui/window.rs:822
+#: src/ui/window.rs:841
 msgid "Forward to"
 msgstr "Inoltra a"
 
-#: src/ui/window.rs:835
+#: src/ui/window.rs:854
 msgid "Search conversations..."
 msgstr "Cerca conversazioni..."
 
-#: src/ui/window.rs:924
+#: src/ui/window.rs:943
 msgid "Delete message"
 msgstr "Elimina messaggio"
 
-#: src/ui/window.rs:936
+#: src/ui/window.rs:955
 msgid "Choose whether to delete this message only for you or for everyone."
 msgstr "Scegli se eliminare questo messaggio solo per te o per tutti."
 
-#: src/ui/window.rs:947
+#: src/ui/window.rs:966
 msgid "Only for me"
 msgstr "Solo per me"
 
-#: src/ui/window.rs:948
+#: src/ui/window.rs:967
 msgid "For everyone"
 msgstr "Per tutti"
 

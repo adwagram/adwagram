@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=AdwaGram
+Comment=Telegram client for GNOME
+Exec=adwagram
+Icon=io.github.adwagram.AdwaGram
+Terminal=false
+Type=Application
+Categories=Network;InstantMessaging;
+StartupNotify=true
+DBusActivatable=true
+X-GNOME-UsesNotifications=true

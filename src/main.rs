@@ -67,6 +67,7 @@ struct ReplyPreview {
 }
 
 struct ApplicationState {
+    app: Application,
     manager: Rc<RefCell<AccountManager>>,
     runtime: Option<Rc<TdlibRuntime>>,
     sessions: RefCell<HashMap<String, AccountSession>>,
@@ -75,6 +76,7 @@ struct ApplicationState {
     active_account_id: RefCell<String>,
     wizard_account_id: RefCell<Option<String>>,
     send_on_enter: Rc<Cell<bool>>,
+    hide_notification_content: Rc<Cell<bool>>,
 }
 
 fn main() -> glib::ExitCode {
@@ -114,6 +116,7 @@ fn main() -> glib::ExitCode {
         };
 
         let send_on_enter = Rc::new(Cell::new(true));
+        let hide_notification_content = Rc::new(Cell::new(false));
         let main_view = ui::window::build_main_view(send_on_enter.clone());
         let window = ApplicationWindow::builder()
             .application(app)
@@ -144,6 +147,7 @@ fn main() -> glib::ExitCode {
         };
 
         let state = Rc::new(ApplicationState {
+            app: app.clone(),
             manager,
             runtime,
             sessions: RefCell::new(HashMap::new()),
@@ -152,6 +156,7 @@ fn main() -> glib::ExitCode {
             active_account_id: RefCell::new(active_account_id.clone()),
             wizard_account_id: RefCell::new(None),
             send_on_enter,
+            hide_notification_content,
         });
         let weak_state = Rc::downgrade(&state);
         state.main_view.set_chat_selected_handler(move |selection| {
@@ -256,10 +261,40 @@ fn register_actions(app: &Application, state_slot: Weak<RefCell<Option<Rc<Applic
                 logout_pending,
             },
             state.send_on_enter.clone(),
+            state.hide_notification_content.clone(),
         );
     });
     app.add_action(&preferences);
     app.set_accels_for_action("app.preferences", &["<Control>comma"]);
+
+    let open_chat_parameter_type = <(String, i64)>::static_variant_type();
+    let open_chat = gio::SimpleAction::new("open-chat", Some(&open_chat_parameter_type));
+    let state_for_open_chat = state_slot.clone();
+    open_chat.connect_activate(move |_, parameter| {
+        let Some((account_id, chat_id)) =
+            parameter.and_then(|parameter| parameter.get::<(String, i64)>())
+        else {
+            eprintln!("app.open-chat received an invalid account_id/chat_id target");
+            return;
+        };
+        let Some(state_slot) = state_for_open_chat.upgrade() else {
+            return;
+        };
+        let Some(state) = state_slot.borrow().as_ref().cloned() else {
+            return;
+        };
+        state.window.present();
+        if state.active_account_id.borrow().as_str() != account_id {
+            show_account(&state, &account_id);
+        }
+        state
+            .app
+            .withdraw_notification(&message_notification_id(&account_id, chat_id));
+        if !state.main_view.select_chat(chat_id) {
+            eprintln!("Could not open notification chat {chat_id} for account {account_id}");
+        }
+    });
+    app.add_action(&open_chat);
 
     let add_account_action = gio::SimpleAction::new("add-account", None);
     let state_for_add = state_slot.clone();
@@ -462,6 +497,8 @@ fn process_update(state: &Rc<ApplicationState>, account_id: &str, update: Value)
             | Some("updateChatPosition")
             | Some("updateChatLastMessage")
             | Some("updateChatTitle")
+            | Some("updateChatNotificationSettings")
+            | Some("updateChatPhoto")
             | Some("updateChatReadInbox")
             | Some("updateChatReadOutbox")
             | Some("updateUser")
@@ -745,6 +782,12 @@ fn handle_chat_selection(state: &Rc<ApplicationState>, selection: Option<(i64, S
         (session.client.clone(), session.open_chat_id)
     };
     let selected_chat_id = selection.as_ref().map(|(chat_id, _)| *chat_id);
+    if let Some(chat_id) = selected_chat_id {
+        state.app.withdraw_notification(&message_notification_id(
+            state.active_account_id.borrow().as_str(),
+            chat_id,
+        ));
+    }
     if selected_chat_id == previous_chat_id {
         return;
     }
@@ -1398,6 +1441,8 @@ fn chat_id_from_update(update: &Value) -> Option<i64> {
             "updateChatPosition"
             | "updateChatLastMessage"
             | "updateChatTitle"
+            | "updateChatNotificationSettings"
+            | "updateChatPhoto"
             | "updateChatReadInbox"
             | "updateChatReadOutbox",
         ) => update.get("chat_id").and_then(Value::as_i64),
@@ -1930,28 +1975,113 @@ fn process_new_message(state: &Rc<ApplicationState>, account_id: &str, update: &
     let Some(chat_id) = message.get("chat_id").and_then(Value::as_i64) else {
         return;
     };
-    let result = {
+    let (message, requested_users, messages) = {
         let mut sessions = state.sessions.borrow_mut();
         let Some(session) = sessions.get_mut(account_id) else {
             return;
         };
-        if session.open_chat_id != Some(chat_id) {
-            return;
-        }
         let Some((message, requested_users)) = prepare_message(session, message) else {
             return;
         };
-        let message_id = message.id;
-        session.message_store.upsert(message);
-        (message_id, requested_users, session.message_store.ordered())
+        let messages = if session.open_chat_id == Some(chat_id) {
+            session.message_store.upsert(message.clone());
+            Some(session.message_store.ordered())
+        } else {
+            None
+        };
+        (message, requested_users, messages)
     };
-    request_sender_users(state, account_id, result.1);
-    request_missing_reply_messages(state, account_id, &result.2);
-    if state.active_account_id.borrow().as_str() == account_id {
-        state.main_view.set_messages(chat_id, &result.2);
-        request_photo_downloads(state, account_id, &result.2);
+    request_sender_users(state, account_id, requested_users);
+    if let Some(messages) = messages {
+        request_missing_reply_messages(state, account_id, &messages);
+        if state.active_account_id.borrow().as_str() == account_id {
+            state.main_view.set_messages(chat_id, &messages);
+            request_photo_downloads(state, account_id, &messages);
+        }
+        if state.active_account_id.borrow().as_str() == account_id {
+            mark_messages_viewed(state, account_id, chat_id, vec![message.id]);
+        }
     }
-    mark_messages_viewed(state, account_id, chat_id, vec![result.0]);
+    show_new_message_notification(state, account_id, &message);
+}
+
+fn show_new_message_notification(
+    state: &Rc<ApplicationState>,
+    account_id: &str,
+    message: &MessageItem,
+) {
+    if message.is_outgoing {
+        return;
+    }
+
+    let (chat, hide_content) = {
+        let sessions = state.sessions.borrow();
+        let Some(session) = sessions.get(account_id) else {
+            return;
+        };
+        (
+            session.chat_store.get(message.chat_id).cloned(),
+            state.hide_notification_content.get(),
+        )
+    };
+    if chat.as_ref().is_some_and(|chat| chat.is_muted)
+        || (state.window.is_active()
+            && state.active_account_id.borrow().as_str() == account_id
+            && state.main_view.is_chat_selected(message.chat_id))
+    {
+        return;
+    }
+
+    let title =
+        if chat.as_ref().is_some_and(|chat| chat.is_group) && !message.sender_name.is_empty() {
+            message.sender_name.clone()
+        } else {
+            chat.as_ref()
+                .map(|chat| chat.title.clone())
+                .filter(|title| !title.is_empty())
+                .unwrap_or_else(|| {
+                    if message.sender_name.is_empty() {
+                        gettext("New message")
+                    } else {
+                        message.sender_name.clone()
+                    }
+                })
+        };
+    let body = if hide_content {
+        gettext("New message")
+    } else {
+        notification_excerpt(&message.text)
+    };
+    let notification = gio::Notification::new(&title);
+    notification.set_body(Some(&body));
+    notification.set_default_action_and_target_value(
+        "app.open-chat",
+        Some(&(account_id.to_owned(), message.chat_id).to_variant()),
+    );
+    if let Some(path) = chat.as_ref().and_then(|chat| chat.avatar_path.as_deref()) {
+        let icon = gio::FileIcon::new(&gio::File::for_path(path));
+        notification.set_icon(&icon);
+    }
+    state.app.send_notification(
+        Some(&message_notification_id(account_id, message.chat_id)),
+        &notification,
+    );
+}
+
+fn notification_excerpt(text: &str) -> String {
+    let text = text.trim();
+    if text.is_empty() {
+        return gettext("New message");
+    }
+    let mut excerpt: String = text.chars().take(180).collect();
+    if text.chars().count() > 180 {
+        excerpt.push('…');
+    }
+    excerpt
+}
+
+fn message_notification_id(account_id: &str, chat_id: i64) -> String {
+    format!("adwagram-{account_id}-chat-{chat_id}")
 }
 
 fn process_message_send_succeeded(state: &Rc<ApplicationState>, account_id: &str, update: &Value) {
@@ -2628,11 +2758,19 @@ use libadwaita::glib;
 #[cfg(test)]
 mod tests {
     use super::{
-        account_username, build_message_request, parse_history_request,
+        account_username, build_message_request, notification_excerpt, parse_history_request,
         should_retry_initial_history, telegram_error_message,
     };
     use crate::ui::window::{ComposerMode, ComposerSubmission};
     use serde_json::json;
+
+    #[test]
+    fn notification_excerpt_trims_and_limits_message_content() {
+        assert_eq!(notification_excerpt("  hello  "), "hello");
+        let long_text = "a".repeat(181);
+        assert_eq!(notification_excerpt(&long_text).chars().count(), 181);
+        assert!(notification_excerpt(&long_text).ends_with('…'));
+    }
 
     #[test]
     fn builds_normal_reply_and_edit_requests_with_the_expected_tdlib_shapes() {

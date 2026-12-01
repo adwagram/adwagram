@@ -28,6 +28,7 @@ pub fn present(
     manager: Rc<RefCell<AccountManager>>,
     actions: AccountActions,
     send_on_enter: Rc<Cell<bool>>,
+    hide_notification_content: Rc<Cell<bool>>,
 ) {
     let AccountActions {
         activate: on_activate,
@@ -105,6 +106,18 @@ pub fn present(
         send_on_enter_for_row.set(row.is_active());
     });
     appearance_group.add(&enter_row);
+
+    let privacy_row = SwitchRow::builder()
+        .title(gettext("Hide message content in desktop notifications"))
+        .subtitle(gettext(
+            "Show a generic notification instead of the message text.",
+        ))
+        .active(hide_notification_content.get())
+        .build();
+    privacy_row.connect_active_notify(move |row| {
+        hide_notification_content.set(row.is_active());
+    });
+    appearance_group.add(&privacy_row);
 
     appearance_page.add(&appearance_group);
     window.add(&appearance_page);

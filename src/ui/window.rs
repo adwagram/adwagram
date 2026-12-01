@@ -42,6 +42,7 @@ pub struct ComposerSubmission {
 pub struct MainView {
     pub widget: ToastOverlay,
     chat_list: ListBox,
+    chat_rows: Rc<RefCell<HashMap<i64, ChatRow>>>,
     chats: Rc<RefCell<Vec<ChatItem>>>,
     search_results: Rc<RefCell<Vec<ChatItem>>>,
     search_query: Rc<RefCell<String>>,
@@ -562,6 +563,7 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
     MainView {
         widget: toast_overlay,
         chat_list,
+        chat_rows: rows,
         chats,
         search_results,
         search_query,
@@ -588,6 +590,23 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
 }
 
 impl MainView {
+    pub fn select_chat(&self, chat_id: i64) -> bool {
+        if self.chat_rows.borrow().get(&chat_id).is_none() {
+            self.clear_search();
+        }
+        let rows = self.chat_rows.borrow();
+        let Some(row) = rows.get(&chat_id) else {
+            return false;
+        };
+        self.chat_list.select_row(Some(&row.widget));
+        self.split_view.set_show_content(true);
+        true
+    }
+
+    pub fn is_chat_selected(&self, chat_id: i64) -> bool {
+        self.selected_chat_id.get() == Some(chat_id)
+    }
+
     pub fn set_chat_selected_handler<F>(&self, handler: F)
     where
         F: Fn(Option<(i64, String)>) + 'static,

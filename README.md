@@ -29,6 +29,22 @@ account già salvato mostra la vista principale. Gli errori di configurazione
 sono mostrati nel wizard e nel terminale. L'handshake `setTdlibParameters`
 viene eseguito automaticamente prima di avviare l'autorizzazione.
 
+## Notifiche desktop
+
+Le notifiche GNOME richiedono che il desktop entry il cui nome corrisponde
+all'ID dell'app sia installato. Per abilitarle durante lo sviluppo con
+`cargo run`, registra il desktop entry del progetto nel profilo utente:
+
+```bash
+install -Dm644 data/io.github.adwagram.AdwaGram.desktop \
+  "${XDG_DATA_HOME:-$HOME/.local/share}/applications/io.github.adwagram.AdwaGram.desktop"
+```
+
+Riavvia AdwaGram dopo averlo installato. Il file dichiara anche l'uso delle
+notifiche per mostrarne la preferenza nel pannello GNOME. Nelle distribuzioni,
+il desktop entry va installato nella directory `applications` di sistema
+insieme all'eseguibile `adwagram`.
+
 ## Accesso e onboarding
 
 Il wizard offre l'accesso con numero di telefono oppure tramite QR Code e
