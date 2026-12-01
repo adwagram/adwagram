@@ -8,112 +8,147 @@ msgid ""
 msgstr ""
 "Project-Id-Version: adwagram 0.1.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-01 12:41+0100\n"
+"POT-Creation-Date: 2026-12-01 13:00+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
 "Language: \n"
 "MIME-Version: 1.0\n"
-"Content-Type: text/plain; charset=CHARSET\n"
+"Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: src/main.rs:125
+#: src/main.rs:128
 msgid "Could not select an account."
 msgstr ""
 
-#: src/main.rs:244
+#: src/main.rs:265
 msgid "AdwaGram contributors"
 msgstr ""
 
-#: src/main.rs:291
+#: src/main.rs:312
 #, rust-format
 msgid "Could not initialize TDLib: {error}"
 msgstr ""
 
-#: src/main.rs:587
+#: src/main.rs:558 src/main.rs:1814
+msgid "Disconnecting from Telegram…"
+msgstr ""
+
+#: src/main.rs:561
+msgid "Closing the Telegram session…"
+msgstr ""
+
+#: src/main.rs:612
 msgid "Unexpected TDLib error"
 msgstr ""
 
-#: src/main.rs:769
+#: src/main.rs:830
 msgid "Waiting for a network connection"
 msgstr ""
 
-#: src/main.rs:775
+#: src/main.rs:836
 msgid "Connection to Telegram restored"
 msgstr ""
 
-#: src/main.rs:1220
+#: src/main.rs:1319
 msgid "Could not load chat history"
 msgstr ""
 
-#: src/main.rs:1439 src/main.rs:1444
+#: src/main.rs:1591 src/main.rs:1596
 msgid "Unknown sender"
 msgstr ""
 
-#: src/main.rs:1532
+#: src/main.rs:1684
 msgid ""
 "Telegram rejected this login attempt with UPDATE_APP_TO_LOGIN (406). It "
 "requires a client update before login can continue."
 msgstr ""
 
-#: src/main.rs:1540
+#: src/main.rs:1692
 #, rust-format
 msgid "Telegram error {code}: {message}"
 msgstr ""
 
-#: src/main.rs:1544
+#: src/main.rs:1696
 #, rust-format
 msgid "Telegram error: {message}"
 msgstr ""
 
-#: src/main.rs:1672
+#: src/main.rs:1750
+msgid "This account is currently disconnecting."
+msgstr ""
+
+#: src/main.rs:1793
+msgid "This account cannot be disconnected right now."
+msgstr ""
+
+#: src/main.rs:1804
+msgid "Could not start account disconnection."
+msgstr ""
+
+#: src/main.rs:1836
+#, rust-format
+msgid ""
+"The account was logged out, but its profile could not be removed: {error}"
+msgstr ""
+
+#: src/main.rs:1954
 msgid "Could not start AdwaGram"
 msgstr ""
 
-#: src/telegram/accounts.rs:60 src/telegram/accounts.rs:67
+#: src/telegram/accounts.rs:72 src/telegram/accounts.rs:79
 #: src/telegram/client.rs:89 src/telegram/client.rs:96
 #, rust-format
 msgid "Could not create {path}: {error}"
 msgstr ""
 
-#: src/telegram/accounts.rs:77
+#: src/telegram/accounts.rs:89
 #, rust-format
 msgid "Invalid account file {path}: {error}"
 msgstr ""
 
-#: src/telegram/accounts.rs:85
+#: src/telegram/accounts.rs:97 src/telegram/accounts.rs:316
 #, rust-format
 msgid "Could not read {path}: {error}"
 msgstr ""
 
-#: src/telegram/accounts.rs:97
+#: src/telegram/accounts.rs:109
 msgid "accounts.json contains an invalid account ID"
 msgstr ""
 
-#: src/telegram/accounts.rs:142
+#: src/telegram/accounts.rs:167
+msgid "No account IDs are available"
+msgstr ""
+
+#: src/telegram/accounts.rs:171
 #, rust-format
 msgid "Account {number}"
 msgstr ""
 
-#: src/telegram/accounts.rs:164 src/telegram/accounts.rs:186
-#: src/telegram/accounts.rs:227
+#: src/telegram/accounts.rs:193 src/telegram/accounts.rs:217
+#: src/telegram/accounts.rs:259
 #, rust-format
 msgid "Account not found: {account_id}"
 msgstr ""
 
-#: src/telegram/accounts.rs:242
+#: src/telegram/accounts.rs:274
 #, rust-format
 msgid "Could not serialize accounts: {error}"
 msgstr ""
 
-#: src/telegram/accounts.rs:249
+#: src/telegram/accounts.rs:281
 #, rust-format
 msgid "Could not write {path}: {error}"
 msgstr ""
 
-#: src/telegram/accounts.rs:256
+#: src/telegram/accounts.rs:288
 #, rust-format
 msgid "Could not update {path}: {error}"
+msgstr ""
+
+#: src/telegram/accounts.rs:326
+#, rust-format
+msgid "Could not read account directory: {error}"
 msgstr ""
 
 #: src/telegram/client.rs:73
@@ -236,15 +271,15 @@ msgstr ""
 msgid "Unsupported message"
 msgstr ""
 
-#: src/ui/chat_view.rs:190
+#: src/ui/chat_view.rs:192
 msgid "Sending"
 msgstr ""
 
-#: src/ui/chat_view.rs:191
+#: src/ui/chat_view.rs:193
 msgid "Sent"
 msgstr ""
 
-#: src/ui/chat_view.rs:192
+#: src/ui/chat_view.rs:194
 msgid "Failed"
 msgstr ""
 
@@ -392,79 +427,83 @@ msgid ""
 "TDLib is unavailable. Check TG_API_ID and TG_API_HASH, then restart the app."
 msgstr ""
 
-#: src/ui/preferences.rs:27 src/ui/window.rs:56
+#: src/ui/preferences.rs:41 src/ui/window.rs:56
 msgid "Preferences"
 msgstr ""
 
-#: src/ui/preferences.rs:34
+#: src/ui/preferences.rs:48
 msgid "Accounts"
 msgstr ""
 
-#: src/ui/preferences.rs:52
+#: src/ui/preferences.rs:67
 msgid "Appearance and Behavior"
 msgstr ""
 
-#: src/ui/preferences.rs:57
+#: src/ui/preferences.rs:72
 msgid "Theme"
 msgstr ""
 
-#: src/ui/preferences.rs:58
+#: src/ui/preferences.rs:73
 msgid "Follow system"
 msgstr ""
 
-#: src/ui/preferences.rs:59
+#: src/ui/preferences.rs:74
 msgid "Light"
 msgstr ""
 
-#: src/ui/preferences.rs:60
+#: src/ui/preferences.rs:75
 msgid "Dark"
 msgstr ""
 
-#: src/ui/preferences.rs:82
+#: src/ui/preferences.rs:97
 msgid "Send messages by pressing Enter"
 msgstr ""
 
-#: src/ui/preferences.rs:84
+#: src/ui/preferences.rs:99
 msgid "Press Enter to send a message instead of inserting a new line."
 msgstr ""
 
-#: src/ui/preferences.rs:115
+#: src/ui/preferences.rs:131
 msgid "No accounts configured"
 msgstr ""
 
-#: src/ui/preferences.rs:116
+#: src/ui/preferences.rs:132
 msgid "Add a Telegram account to get started."
 msgstr ""
 
-#: src/ui/preferences.rs:124
+#: src/ui/preferences.rs:141
 msgid "Active account"
 msgstr ""
 
-#: src/ui/preferences.rs:126
+#: src/ui/preferences.rs:143
 msgid "Configured account"
 msgstr ""
 
-#: src/ui/preferences.rs:148
+#: src/ui/preferences.rs:161
 msgid "Active"
 msgstr ""
 
-#: src/ui/preferences.rs:150
+#: src/ui/preferences.rs:163
 msgid "Activate"
 msgstr ""
 
-#: src/ui/preferences.rs:181
+#: src/ui/preferences.rs:197 src/ui/preferences.rs:233
+msgid "Disconnecting…"
+msgstr ""
+
+#: src/ui/preferences.rs:199
 msgid "Disconnect"
 msgstr ""
 
-#: src/ui/preferences.rs:217
+#: src/ui/preferences.rs:243
 msgid "Add another account"
 msgstr ""
 
-#: src/ui/preferences.rs:218
+#: src/ui/preferences.rs:244
 msgid "Sign in to another Telegram account."
 msgstr ""
 
-#: src/ui/preferences.rs:222 src/ui/window.rs:57
+#: src/ui/preferences.rs:248 src/ui/window.rs:57
 msgid "Add account"
 msgstr ""
 

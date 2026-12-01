@@ -17,12 +17,24 @@ pub struct AccountProfile {
     pub phone_number: Option<String>,
 }
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 struct AccountStore {
     #[serde(default)]
     accounts: Vec<AccountProfile>,
     #[serde(default)]
     active_account_id: Option<String>,
+    #[serde(default = "first_account_number")]
+    next_account_number: u64,
+}
+
+impl Default for AccountStore {
+    fn default() -> Self {
+        Self {
+            accounts: Vec::new(),
+            active_account_id: None,
+            next_account_number: first_account_number(),
+        }
+    }
 }
 
 pub struct AccountManager {
@@ -70,7 +82,7 @@ impl AccountManager {
         })?;
 
         let store_path = data_directory.join("accounts.json");
-        let store = match fs::read(&store_path) {
+        let mut store: AccountStore = match fs::read(&store_path) {
             Ok(contents) => serde_json::from_slice(&contents).map_err(|error| {
                 let path = store_path.display().to_string();
                 AccountManagerError(gettext_format(
@@ -96,6 +108,17 @@ impl AccountManager {
             return Err(AccountManagerError(gettext(
                 "accounts.json contains an invalid account ID",
             )));
+        }
+        let minimum_next_account_number = store
+            .accounts
+            .iter()
+            .filter_map(|account| account.id.strip_prefix("account_")?.parse::<u64>().ok())
+            .max()
+            .unwrap_or(0)
+            .max(max_account_directory_number(&data_directory)?)
+            .saturating_add(1);
+        if store.next_account_number < minimum_next_account_number {
+            store.next_account_number = minimum_next_account_number;
         }
 
         let mut manager = Self {
@@ -128,14 +151,20 @@ impl AccountManager {
     }
 
     pub fn create_account(&mut self) -> Result<AccountProfile, AccountManagerError> {
-        let next_number = self
-            .store
-            .accounts
-            .iter()
-            .filter_map(|account| account.id.strip_prefix("account_")?.parse::<u64>().ok())
-            .max()
-            .unwrap_or(0)
-            + 1;
+        let previous_store = self.store.clone();
+        let next_number = self.store.next_account_number.max(
+            self.store
+                .accounts
+                .iter()
+                .filter_map(|account| account.id.strip_prefix("account_")?.parse::<u64>().ok())
+                .max()
+                .unwrap_or(0)
+                .max(max_account_directory_number(&self.data_directory)?)
+                .saturating_add(1),
+        );
+        self.store.next_account_number = next_number
+            .checked_add(1)
+            .ok_or_else(|| AccountManagerError(gettext("No account IDs are available")))?;
         let profile = AccountProfile {
             id: format!("account_{next_number}"),
             display_name: gettext_format(
@@ -149,7 +178,7 @@ impl AccountManager {
         if self.store.active_account_id.is_none() {
             self.store.active_account_id = Some(profile.id.clone());
         }
-        self.save()?;
+        self.save_or_restore(previous_store)?;
         Ok(profile)
     }
 
@@ -165,8 +194,9 @@ impl AccountManager {
                 &[("account_id", account_id)],
             )));
         }
+        let previous_store = self.store.clone();
         self.store.active_account_id = Some(account_id.to_owned());
-        self.save()
+        self.save_or_restore(previous_store)
     }
 
     pub fn update_identity(
@@ -176,6 +206,7 @@ impl AccountManager {
         username: Option<String>,
         phone_number: Option<String>,
     ) -> Result<(), AccountManagerError> {
+        let previous_store = self.store.clone();
         let account = self
             .store
             .accounts
@@ -192,7 +223,7 @@ impl AccountManager {
         }
         account.username = username.filter(|username| !username.trim().is_empty());
         account.phone_number = phone_number;
-        self.save()
+        self.save_or_restore(previous_store)
     }
 
     pub fn remove_account(&mut self, account_id: &str) -> Result<bool, AccountManagerError> {
@@ -204,6 +235,7 @@ impl AccountManager {
         else {
             return Ok(false);
         };
+        let previous_store = self.store.clone();
         self.store.accounts.remove(index);
         if self.store.active_account_id.as_deref() == Some(account_id) {
             self.store.active_account_id = self
@@ -212,7 +244,7 @@ impl AccountManager {
                 .first()
                 .map(|account| account.id.clone());
         }
-        self.save()?;
+        self.save_or_restore(previous_store)?;
         Ok(true)
     }
 
@@ -258,6 +290,53 @@ impl AccountManager {
             ))
         })
     }
+
+    fn save_or_restore(&mut self, previous_store: AccountStore) -> Result<(), AccountManagerError> {
+        match self.save() {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                self.store = previous_store;
+                Err(error)
+            }
+        }
+    }
+}
+
+fn first_account_number() -> u64 {
+    1
+}
+
+fn max_account_directory_number(directory: &PathBuf) -> Result<u64, AccountManagerError> {
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => {
+            let path = directory.display().to_string();
+            return Err(AccountManagerError(gettext_format(
+                "Could not read {path}: {error}",
+                &[("path", &path), ("error", &error.to_string())],
+            )));
+        }
+    };
+
+    let mut maximum = 0;
+    for entry in entries {
+        let entry = entry.map_err(|error| {
+            AccountManagerError(gettext_format(
+                "Could not read account directory: {error}",
+                &[("error", &error.to_string())],
+            ))
+        })?;
+        if let Some(number) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.strip_prefix("account_"))
+            .and_then(|number| number.parse::<u64>().ok())
+        {
+            maximum = maximum.max(number);
+        }
+    }
+    Ok(maximum)
 }
 
 fn valid_account_id(account_id: &str) -> bool {
@@ -304,8 +383,15 @@ mod tests {
         manager
             .set_active(&second.id)
             .expect("second account should become active");
+        manager
+            .remove_account(&second.id)
+            .expect("second account should be removed");
+        let replacement = manager
+            .create_account()
+            .expect("replacement account should be created");
 
-        assert_eq!(manager.active_id(), Some(second.id.as_str()));
+        assert_eq!(replacement.id, "account_3");
+        assert_eq!(manager.active_id(), Some(first.id.as_str()));
         assert_eq!(
             manager.directories(&first.id).expect("first paths"),
             (
@@ -315,20 +401,61 @@ mod tests {
         );
         assert_ne!(
             manager.directories(&first.id).expect("first paths"),
-            manager.directories(&second.id).expect("second paths")
+            manager
+                .directories(&replacement.id)
+                .expect("replacement paths")
         );
 
-        let reopened =
+        let mut reopened =
             AccountManager::open_at(data_directory, cache_directory).expect("account store reload");
         assert_eq!(reopened.profiles().len(), 2);
-        assert_eq!(reopened.active_id(), Some(second.id.as_str()));
+        assert_eq!(reopened.active_id(), Some(first.id.as_str()));
         assert_eq!(reopened.profiles()[0].display_name, "Ada Lovelace");
         assert_eq!(reopened.profiles()[0].username.as_deref(), Some("ada"));
         assert_eq!(
             reopened.profiles()[0].phone_number.as_deref(),
             Some("+390000000000")
         );
+        assert_eq!(
+            reopened
+                .create_account()
+                .expect("next account number should persist")
+                .id,
+            "account_4"
+        );
 
+        fs::remove_dir_all(&root).expect("temporary account data should be removed");
+    }
+
+    #[test]
+    fn does_not_reuse_ids_with_leftover_tdlib_directories() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock should be after UNIX epoch")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "adwagram-account-directory-test-{}-{unique}",
+            std::process::id()
+        ));
+        let data_directory = root.join("data");
+        let cache_directory = root.join("cache");
+        fs::create_dir_all(data_directory.join("account_8"))
+            .expect("leftover TDLib directory should be created");
+
+        let mut manager = AccountManager::open_at(data_directory.clone(), cache_directory.clone())
+            .expect("account store should open");
+        let account = manager
+            .create_account()
+            .expect("new account should be created");
+
+        assert_eq!(account.id, "account_9");
+        assert_eq!(
+            manager.directories(&account.id).expect("account paths"),
+            (
+                data_directory.join(&account.id),
+                cache_directory.join(&account.id)
+            )
+        );
         fs::remove_dir_all(&root).expect("temporary account data should be removed");
     }
 }

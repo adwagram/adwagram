@@ -12,15 +12,29 @@ use libadwaita::{
 use crate::i18n::gettext;
 use crate::telegram::accounts::AccountManager;
 
+pub type DisconnectHandler = Rc<dyn Fn(String, Rc<dyn Fn()>) -> bool>;
+pub type LogoutPendingHandler = Rc<dyn Fn(&str) -> bool>;
+
+pub struct AccountActions {
+    pub activate: Rc<dyn Fn(String)>,
+    pub add: Rc<dyn Fn()>,
+    pub disconnect: DisconnectHandler,
+    pub logout_pending: LogoutPendingHandler,
+}
+
 pub fn present(
     application: &impl IsA<gtk4::Application>,
     parent: &impl IsA<gtk4::Window>,
     manager: Rc<RefCell<AccountManager>>,
-    on_activate: Rc<dyn Fn(String)>,
-    on_add: Rc<dyn Fn()>,
-    on_disconnect: Rc<dyn Fn(String)>,
+    actions: AccountActions,
     send_on_enter: Rc<Cell<bool>>,
 ) {
+    let AccountActions {
+        activate: on_activate,
+        add: on_add,
+        disconnect: on_disconnect,
+        logout_pending,
+    } = actions;
     let window = PreferencesWindow::builder()
         .application(application)
         .transient_for(parent)
@@ -43,6 +57,7 @@ pub fn present(
         &on_activate,
         &on_add,
         &on_disconnect,
+        &logout_pending,
     );
     account_page.add(&accounts_group);
     window.add(&account_page);
@@ -102,7 +117,8 @@ fn populate_accounts(
     manager: &Rc<RefCell<AccountManager>>,
     on_activate: &Rc<dyn Fn(String)>,
     on_add: &Rc<dyn Fn()>,
-    on_disconnect: &Rc<dyn Fn(String)>,
+    on_disconnect: &DisconnectHandler,
+    logout_pending: &LogoutPendingHandler,
 ) {
     for child in std::mem::take(&mut *rows.borrow_mut()) {
         group.remove(&child);
@@ -120,23 +136,20 @@ fn populate_accounts(
 
     for account in accounts {
         let is_active = active_id.as_deref() == Some(account.id.as_str());
+        let is_logging_out = logout_pending(&account.id);
         let account_status = if is_active {
             gettext("Active account")
         } else {
             gettext("Configured account")
         };
-        let mut account_details = Vec::new();
+        let mut account_details = vec![account_status];
         if let Some(username) = account.username.as_deref() {
             account_details.push(format!("@{username}"));
         }
         if let Some(phone_number) = account.phone_number.as_deref() {
             account_details.push(phone_number.to_owned());
         }
-        let subtitle = if account_details.is_empty() {
-            account_status
-        } else {
-            account_details.join(" · ")
-        };
+        let subtitle = account_details.join(" · ");
         let account_row = ActionRow::builder()
             .title(&account.display_name)
             .subtitle(&subtitle)
@@ -150,7 +163,7 @@ fn populate_accounts(
             gettext("Activate")
         };
         let activate_button = Button::with_label(&activate_label);
-        activate_button.set_sensitive(!is_active);
+        activate_button.set_sensitive(!is_active && !is_logging_out);
         activate_button.add_css_class("flat");
         let manager_for_activate = manager.clone();
         let group_for_activate = group.clone();
@@ -158,6 +171,7 @@ fn populate_accounts(
         let on_activate_for_activate = on_activate.clone();
         let on_add_for_activate = on_add.clone();
         let on_disconnect_for_activate = on_disconnect.clone();
+        let logout_pending_for_activate = logout_pending.clone();
         let account_id = account.id.clone();
         activate_button.connect_clicked(move |_| {
             let result = manager_for_activate.borrow_mut().set_active(&account_id);
@@ -171,6 +185,7 @@ fn populate_accounts(
                         &on_activate_for_activate,
                         &on_add_for_activate,
                         &on_disconnect_for_activate,
+                        &logout_pending_for_activate,
                     );
                 }
                 Err(error) => eprintln!("Could not activate account: {error}"),
@@ -178,7 +193,13 @@ fn populate_accounts(
         });
         actions.append(&activate_button);
 
-        let disconnect_button = Button::with_label(&gettext("Disconnect"));
+        let disconnect_label = if is_logging_out {
+            gettext("Disconnecting…")
+        } else {
+            gettext("Disconnect")
+        };
+        let disconnect_button = Button::with_label(&disconnect_label);
+        disconnect_button.set_sensitive(!is_logging_out);
         disconnect_button.add_css_class("flat");
         disconnect_button.add_css_class("destructive-action");
         let manager_for_disconnect = manager.clone();
@@ -187,25 +208,30 @@ fn populate_accounts(
         let on_activate_for_disconnect = on_activate.clone();
         let on_add_for_disconnect = on_add.clone();
         let on_disconnect_for_disconnect = on_disconnect.clone();
+        let logout_pending_for_disconnect = logout_pending.clone();
         let account_id = account.id.clone();
-        disconnect_button.connect_clicked(move |_| {
-            let result = manager_for_disconnect
-                .borrow_mut()
-                .remove_account(&account_id);
-            match result {
-                Ok(true) => {
-                    on_disconnect_for_disconnect(account_id.clone());
-                    populate_accounts(
-                        &group_for_disconnect,
-                        &rows_for_disconnect,
-                        &manager_for_disconnect,
-                        &on_activate_for_disconnect,
-                        &on_add_for_disconnect,
-                        &on_disconnect_for_disconnect,
-                    );
-                }
-                Ok(false) => {}
-                Err(error) => eprintln!("Could not remove account: {error}"),
+        disconnect_button.connect_clicked(move |button| {
+            let manager_for_refresh = manager_for_disconnect.clone();
+            let group_for_refresh = group_for_disconnect.clone();
+            let rows_for_refresh = rows_for_disconnect.clone();
+            let on_activate_for_refresh = on_activate_for_disconnect.clone();
+            let on_add_for_refresh = on_add_for_disconnect.clone();
+            let on_disconnect_for_refresh = on_disconnect_for_disconnect.clone();
+            let logout_pending_for_refresh = logout_pending_for_disconnect.clone();
+            let refresh_accounts: Rc<dyn Fn()> = Rc::new(move || {
+                populate_accounts(
+                    &group_for_refresh,
+                    &rows_for_refresh,
+                    &manager_for_refresh,
+                    &on_activate_for_refresh,
+                    &on_add_for_refresh,
+                    &on_disconnect_for_refresh,
+                    &logout_pending_for_refresh,
+                );
+            });
+            if on_disconnect_for_disconnect(account_id.clone(), refresh_accounts) {
+                button.set_label(&gettext("Disconnecting…"));
+                button.set_sensitive(false);
             }
         });
         actions.append(&disconnect_button);
@@ -227,6 +253,7 @@ fn populate_accounts(
     let on_activate_for_add = on_activate.clone();
     let on_add_for_add = on_add.clone();
     let on_disconnect_for_add = on_disconnect.clone();
+    let logout_pending_for_add = logout_pending.clone();
     add_button.connect_clicked(move |_| {
         on_add_for_add();
         populate_accounts(
@@ -236,6 +263,7 @@ fn populate_accounts(
             &on_activate_for_add,
             &on_add_for_add,
             &on_disconnect_for_add,
+            &logout_pending_for_add,
         );
     });
     add_row.add_suffix(&add_button);

@@ -46,6 +46,9 @@ La sezione Account mostra nome e cognome, username Telegram e numero di
 telefono, quando disponibili.
 Ogni profilo usa un database e una cache separati sotto le directory XDG
 `adwagram/account_N`; `accounts.json` memorizza i profili e l'account attivo.
+La disconnessione invia `logOut` e rimuove il profilo solo dopo che TDLib
+raggiunge `authorizationStateClosed`; i dati residui non vengono cancellati
+automaticamente e gli identificativi account non vengono riutilizzati.
 Anche per un account aggiuntivo sono richieste le stesse variabili `TG_API_ID`
 e `TG_API_HASH`.
 

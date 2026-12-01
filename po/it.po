@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: AdwaGram 0.1.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-01 12:41+0100\n"
+"POT-Creation-Date: 2026-12-01 13:00+0100\n"
 "PO-Revision-Date: 2026-12-01 11:15+0100\n"
 "Last-Translator: AdwaGram contributors\n"
 "Language-Team: Italian\n"
@@ -12,40 +12,48 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: src/main.rs:125
+#: src/main.rs:128
 msgid "Could not select an account."
 msgstr "Impossibile selezionare un account."
 
-#: src/main.rs:244
+#: src/main.rs:265
 msgid "AdwaGram contributors"
 msgstr "Collaboratori di AdwaGram"
 
-#: src/main.rs:291
+#: src/main.rs:312
 #, rust-format
 msgid "Could not initialize TDLib: {error}"
 msgstr "Impossibile inizializzare TDLib: {error}"
 
-#: src/main.rs:587
+#: src/main.rs:558 src/main.rs:1814
+msgid "Disconnecting from Telegram…"
+msgstr "Disconnessione da Telegram…"
+
+#: src/main.rs:561
+msgid "Closing the Telegram session…"
+msgstr "Chiusura della sessione Telegram…"
+
+#: src/main.rs:612
 msgid "Unexpected TDLib error"
 msgstr "Errore TDLib imprevisto"
 
-#: src/main.rs:769
+#: src/main.rs:830
 msgid "Waiting for a network connection"
 msgstr "In attesa di una connessione di rete"
 
-#: src/main.rs:775
+#: src/main.rs:836
 msgid "Connection to Telegram restored"
 msgstr "Connessione a Telegram ripristinata"
 
-#: src/main.rs:1220
+#: src/main.rs:1319
 msgid "Could not load chat history"
 msgstr "Impossibile caricare la cronologia della chat"
 
-#: src/main.rs:1439 src/main.rs:1444
+#: src/main.rs:1591 src/main.rs:1596
 msgid "Unknown sender"
 msgstr "Mittente sconosciuto"
 
-#: src/main.rs:1532
+#: src/main.rs:1684
 msgid ""
 "Telegram rejected this login attempt with UPDATE_APP_TO_LOGIN (406). It "
 "requires a client update before login can continue."
@@ -53,65 +61,94 @@ msgstr ""
 "Telegram ha rifiutato questo tentativo di accesso con UPDATE_APP_TO_LOGIN "
 "(406). Richiede un aggiornamento del client prima di poter continuare."
 
-#: src/main.rs:1540
+#: src/main.rs:1692
 #, rust-format
 msgid "Telegram error {code}: {message}"
 msgstr "Errore Telegram {code}: {message}"
 
-#: src/main.rs:1544
+#: src/main.rs:1696
 #, rust-format
 msgid "Telegram error: {message}"
 msgstr "Errore Telegram: {message}"
 
-#: src/main.rs:1672
+#: src/main.rs:1750
+msgid "This account is currently disconnecting."
+msgstr "Questo account è in fase di disconnessione."
+
+#: src/main.rs:1793
+msgid "This account cannot be disconnected right now."
+msgstr "Impossibile disconnettere questo account al momento."
+
+#: src/main.rs:1804
+msgid "Could not start account disconnection."
+msgstr "Impossibile avviare la disconnessione dell'account."
+
+#: src/main.rs:1836
+#, rust-format
+msgid ""
+"The account was logged out, but its profile could not be removed: {error}"
+msgstr ""
+"L'account è stato disconnesso, ma non è stato possibile rimuovere il "
+"profilo: {error}"
+
+#: src/main.rs:1954
 msgid "Could not start AdwaGram"
 msgstr "Impossibile avviare AdwaGram"
 
-#: src/telegram/accounts.rs:60 src/telegram/accounts.rs:67
+#: src/telegram/accounts.rs:72 src/telegram/accounts.rs:79
 #: src/telegram/client.rs:89 src/telegram/client.rs:96
 #, rust-format
 msgid "Could not create {path}: {error}"
 msgstr "Impossibile creare {path}: {error}"
 
-#: src/telegram/accounts.rs:77
+#: src/telegram/accounts.rs:89
 #, rust-format
 msgid "Invalid account file {path}: {error}"
 msgstr "File degli account non valido {path}: {error}"
 
-#: src/telegram/accounts.rs:85
+#: src/telegram/accounts.rs:97 src/telegram/accounts.rs:316
 #, rust-format
 msgid "Could not read {path}: {error}"
 msgstr "Impossibile leggere {path}: {error}"
 
-#: src/telegram/accounts.rs:97
+#: src/telegram/accounts.rs:109
 msgid "accounts.json contains an invalid account ID"
 msgstr "accounts.json contiene un ID account non valido"
 
-#: src/telegram/accounts.rs:142
+#: src/telegram/accounts.rs:167
+msgid "No account IDs are available"
+msgstr "Non sono disponibili altri identificativi per gli account."
+
+#: src/telegram/accounts.rs:171
 #, rust-format
 msgid "Account {number}"
 msgstr "Account {number}"
 
-#: src/telegram/accounts.rs:164 src/telegram/accounts.rs:186
-#: src/telegram/accounts.rs:227
+#: src/telegram/accounts.rs:193 src/telegram/accounts.rs:217
+#: src/telegram/accounts.rs:259
 #, rust-format
 msgid "Account not found: {account_id}"
 msgstr "Account non trovato: {account_id}"
 
-#: src/telegram/accounts.rs:242
+#: src/telegram/accounts.rs:274
 #, rust-format
 msgid "Could not serialize accounts: {error}"
 msgstr "Impossibile serializzare gli account: {error}"
 
-#: src/telegram/accounts.rs:249
+#: src/telegram/accounts.rs:281
 #, rust-format
 msgid "Could not write {path}: {error}"
 msgstr "Impossibile scrivere {path}: {error}"
 
-#: src/telegram/accounts.rs:256
+#: src/telegram/accounts.rs:288
 #, rust-format
 msgid "Could not update {path}: {error}"
 msgstr "Impossibile aggiornare {path}: {error}"
+
+#: src/telegram/accounts.rs:326
+#, rust-format
+msgid "Could not read account directory: {error}"
+msgstr "Impossibile leggere la directory degli account: {error}"
 
 #: src/telegram/client.rs:73
 msgid "TG_API_ID is not set"
@@ -233,15 +270,15 @@ msgstr "Tu"
 msgid "Unsupported message"
 msgstr "Messaggio non supportato"
 
-#: src/ui/chat_view.rs:190
+#: src/ui/chat_view.rs:192
 msgid "Sending"
 msgstr "Invio in corso"
 
-#: src/ui/chat_view.rs:191
+#: src/ui/chat_view.rs:193
 msgid "Sent"
 msgstr "Inviato"
 
-#: src/ui/chat_view.rs:192
+#: src/ui/chat_view.rs:194
 msgid "Failed"
 msgstr "Non riuscito"
 
@@ -393,80 +430,84 @@ msgstr ""
 "TDLib non è disponibile. Controlla TG_API_ID e TG_API_HASH, quindi riavvia "
 "l'app."
 
-#: src/ui/preferences.rs:27 src/ui/window.rs:56
+#: src/ui/preferences.rs:41 src/ui/window.rs:56
 msgid "Preferences"
 msgstr "Preferenze"
 
-#: src/ui/preferences.rs:34
+#: src/ui/preferences.rs:48
 msgid "Accounts"
 msgstr "Account"
 
-#: src/ui/preferences.rs:52
+#: src/ui/preferences.rs:67
 msgid "Appearance and Behavior"
 msgstr "Aspetto e comportamento"
 
-#: src/ui/preferences.rs:57
+#: src/ui/preferences.rs:72
 msgid "Theme"
 msgstr "Tema"
 
-#: src/ui/preferences.rs:58
+#: src/ui/preferences.rs:73
 msgid "Follow system"
 msgstr "Segui il sistema"
 
-#: src/ui/preferences.rs:59
+#: src/ui/preferences.rs:74
 msgid "Light"
 msgstr "Chiaro"
 
-#: src/ui/preferences.rs:60
+#: src/ui/preferences.rs:75
 msgid "Dark"
 msgstr "Scuro"
 
-#: src/ui/preferences.rs:82
+#: src/ui/preferences.rs:97
 msgid "Send messages by pressing Enter"
 msgstr "Invia i messaggi premendo Invio"
 
-#: src/ui/preferences.rs:84
+#: src/ui/preferences.rs:99
 msgid "Press Enter to send a message instead of inserting a new line."
 msgstr ""
 "Premi Invio per inviare un messaggio invece di inserire una nuova riga."
 
-#: src/ui/preferences.rs:115
+#: src/ui/preferences.rs:131
 msgid "No accounts configured"
 msgstr "Nessun account configurato"
 
-#: src/ui/preferences.rs:116
+#: src/ui/preferences.rs:132
 msgid "Add a Telegram account to get started."
 msgstr "Aggiungi un account Telegram per iniziare."
 
-#: src/ui/preferences.rs:124
+#: src/ui/preferences.rs:141
 msgid "Active account"
 msgstr "Account attivo"
 
-#: src/ui/preferences.rs:126
+#: src/ui/preferences.rs:143
 msgid "Configured account"
 msgstr "Account configurato"
 
-#: src/ui/preferences.rs:148
+#: src/ui/preferences.rs:161
 msgid "Active"
 msgstr "Attivo"
 
-#: src/ui/preferences.rs:150
+#: src/ui/preferences.rs:163
 msgid "Activate"
 msgstr "Attiva"
 
-#: src/ui/preferences.rs:181
+#: src/ui/preferences.rs:197 src/ui/preferences.rs:233
+msgid "Disconnecting…"
+msgstr "Disconnessione…"
+
+#: src/ui/preferences.rs:199
 msgid "Disconnect"
 msgstr "Disconnetti"
 
-#: src/ui/preferences.rs:217
+#: src/ui/preferences.rs:243
 msgid "Add another account"
 msgstr "Aggiungi un altro account"
 
-#: src/ui/preferences.rs:218
+#: src/ui/preferences.rs:244
 msgid "Sign in to another Telegram account."
 msgstr "Accedi a un altro account Telegram."
 
-#: src/ui/preferences.rs:222 src/ui/window.rs:57
+#: src/ui/preferences.rs:248 src/ui/window.rs:57
 msgid "Add account"
 msgstr "Aggiungi account"
 
