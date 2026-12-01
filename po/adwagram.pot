@@ -204,6 +204,10 @@ msgstr ""
 msgid "Animation"
 msgstr ""
 
+#: src/telegram/messages.rs src/telegram/models.rs
+msgid "Emoji"
+msgstr ""
+
 #: src/telegram/models.rs:486 src/telegram/messages.rs:194
 msgid "Audio"
 msgstr ""
@@ -278,6 +282,74 @@ msgstr ""
 
 #: src/telegram/messages.rs:177 src/telegram/messages.rs:208
 msgid "Unsupported message"
+msgstr ""
+
+#: src/telegram/messages.rs
+msgid "A member"
+msgstr ""
+
+#: src/telegram/messages.rs
+msgid "a member"
+msgstr ""
+
+#: src/telegram/messages.rs
+msgid "A member was added to the chat"
+msgid_plural "{count} members were added to the chat"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/telegram/messages.rs
+msgid "{name} joined the chat"
+msgstr ""
+
+#: src/telegram/messages.rs
+msgid "{names} was added to the chat"
+msgid_plural "{names} were added to the chat"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/telegram/messages.rs
+msgid "A member joined the chat via an invite link"
+msgstr ""
+
+#: src/telegram/messages.rs
+msgid "{name} joined the chat via an invite link"
+msgstr ""
+
+#: src/telegram/messages.rs
+msgid "A member joined the chat after a join request"
+msgstr ""
+
+#: src/telegram/messages.rs
+msgid "{name} joined the chat after a join request"
+msgstr ""
+
+#: src/telegram/messages.rs
+msgid "A member left the chat"
+msgstr ""
+
+#: src/telegram/messages.rs
+msgid "A contact"
+msgstr ""
+
+#: src/telegram/messages.rs
+msgid "A contact joined Telegram"
+msgstr ""
+
+#: src/telegram/messages.rs
+msgid "{name} joined Telegram"
+msgstr ""
+
+#: src/telegram/messages.rs
+msgid "{name} left the chat"
+msgstr ""
+
+#: src/telegram/messages.rs
+msgid "{name} was removed from the chat"
+msgstr ""
+
+#: src/telegram/models.rs
+msgid "Members were added to the chat"
 msgstr ""
 
 #: src/ui/chat_view.rs:271

@@ -308,6 +308,22 @@ impl ChatStore {
         true
     }
 
+    pub fn update_last_message_preview_if_id(
+        &mut self,
+        chat_id: i64,
+        message_id: i64,
+        preview: &str,
+    ) -> bool {
+        let Some(chat) = self.chats.get_mut(&chat_id) else {
+            return false;
+        };
+        if chat.last_message_id != Some(message_id) {
+            return false;
+        }
+        chat.last_message_preview = preview.to_owned();
+        true
+    }
+
     pub fn update_last_message_content(
         &mut self,
         chat_id: i64,
@@ -482,6 +498,13 @@ fn message_content_preview(content: Option<&Value>) -> String {
     }
 
     match content.get("@type").and_then(Value::as_str) {
+        Some("messageAnimatedEmoji") => content
+            .pointer("/animated_emoji/sticker/emoji")
+            .or_else(|| content.pointer("/sticker/emoji"))
+            .and_then(Value::as_str)
+            .filter(|emoji| !emoji.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| gettext("Emoji")),
         Some("messageAnimation") => gettext("Animation"),
         Some("messageAudio") => gettext("Audio"),
         Some("messageCall") => gettext("Call"),
@@ -497,6 +520,13 @@ fn message_content_preview(content: Option<&Value>) -> String {
         Some("messageVideo") | Some("messageExpiredVideo") => gettext("Video"),
         Some("messageVideoNote") => gettext("Video message"),
         Some("messageVoiceNote") => gettext("Voice message"),
+        Some("messageChatAddMembers") => gettext("Members were added to the chat"),
+        Some("messageChatJoinByLink") => gettext("A member joined the chat via an invite link"),
+        Some("messageChatJoinByRequest") => {
+            gettext("A member joined the chat after a join request")
+        }
+        Some("messageChatDeleteMember") => gettext("A member left the chat"),
+        Some("messageContactRegistered") => gettext("A contact joined Telegram"),
         _ => gettext("Message"),
     }
 }
@@ -746,6 +776,22 @@ mod tests {
             "positions": []
         }));
         assert_eq!(store.ordered_chats()[0].last_message_preview, "Sticker");
+
+        store.apply_update(&json!({
+            "@type": "updateChatLastMessage",
+            "chat_id": 60,
+            "last_message": {
+                "content": {
+                    "@type": "messageChatAddMembers",
+                    "member_user_ids": [7]
+                }
+            },
+            "positions": []
+        }));
+        assert_eq!(
+            store.ordered_chats()[0].last_message_preview,
+            "Members were added to the chat"
+        );
     }
 
     #[test]

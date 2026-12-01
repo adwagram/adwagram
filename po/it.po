@@ -203,6 +203,10 @@ msgstr "Nessun messaggio"
 msgid "Animation"
 msgstr "Animazione"
 
+#: src/telegram/messages.rs src/telegram/models.rs
+msgid "Emoji"
+msgstr "Emoji"
+
 #: src/telegram/models.rs:486 src/telegram/messages.rs:194
 msgid "Audio"
 msgstr "Audio"
@@ -278,6 +282,74 @@ msgstr "Tu"
 #: src/telegram/messages.rs:177 src/telegram/messages.rs:208
 msgid "Unsupported message"
 msgstr "Messaggio non supportato"
+
+#: src/telegram/messages.rs
+msgid "A member"
+msgstr "Un membro"
+
+#: src/telegram/messages.rs
+msgid "a member"
+msgstr "un membro"
+
+#: src/telegram/messages.rs
+msgid "A member was added to the chat"
+msgid_plural "{count} members were added to the chat"
+msgstr[0] "Un membro è stato aggiunto alla chat"
+msgstr[1] "Sono stati aggiunti {count} membri alla chat"
+
+#: src/telegram/messages.rs
+msgid "{name} joined the chat"
+msgstr "{name} è entrato nella chat"
+
+#: src/telegram/messages.rs
+msgid "{names} was added to the chat"
+msgid_plural "{names} were added to the chat"
+msgstr[0] "{names} è stato aggiunto alla chat"
+msgstr[1] "{names} sono stati aggiunti alla chat"
+
+#: src/telegram/messages.rs
+msgid "A member joined the chat via an invite link"
+msgstr "Un membro è entrato nella chat tramite un link di invito"
+
+#: src/telegram/messages.rs
+msgid "{name} joined the chat via an invite link"
+msgstr "{name} è entrato nella chat tramite un link di invito"
+
+#: src/telegram/messages.rs
+msgid "A member joined the chat after a join request"
+msgstr "Un membro è entrato nella chat dopo aver richiesto l'accesso"
+
+#: src/telegram/messages.rs
+msgid "{name} joined the chat after a join request"
+msgstr "{name} è entrato nella chat dopo aver richiesto l'accesso"
+
+#: src/telegram/messages.rs
+msgid "A member left the chat"
+msgstr "Un membro ha abbandonato la chat"
+
+#: src/telegram/messages.rs
+msgid "A contact"
+msgstr "Un contatto"
+
+#: src/telegram/messages.rs
+msgid "A contact joined Telegram"
+msgstr "Un contatto si è iscritto a Telegram"
+
+#: src/telegram/messages.rs
+msgid "{name} joined Telegram"
+msgstr "{name} si è iscritto a Telegram"
+
+#: src/telegram/messages.rs
+msgid "{name} left the chat"
+msgstr "{name} ha abbandonato la chat"
+
+#: src/telegram/messages.rs
+msgid "{name} was removed from the chat"
+msgstr "{name} è stato rimosso dalla chat"
+
+#: src/telegram/models.rs
+msgid "Members were added to the chat"
+msgstr "Sono stati aggiunti membri alla chat"
 
 #: src/ui/chat_view.rs:271
 msgid "Edited"

@@ -148,6 +148,13 @@ impl ChatView {
     }
 
     fn append_message(&self, message: &MessageItem) {
+        let is_service = message.service_action.is_some();
+        let emoji_only = is_emoji_only(&message.text);
+        if is_service || emoji_only {
+            eprintln!(
+                "GTK conversation appended special row: service={is_service}, emoji_only={emoji_only}"
+            );
+        }
         let row = build_message_bubble(message);
         self.message_list.append(&row.widget);
         self.message_rows
@@ -244,18 +251,23 @@ fn build_message_bubble(message: &MessageItem) -> MessageRow {
 
     let bubble = GtkBox::new(Orientation::Vertical, 4);
     bubble.add_css_class("message-bubble");
-    bubble.add_css_class(if message.is_outgoing {
-        "outgoing"
+    let is_service = message.service_action.is_some();
+    if is_service {
+        bubble.add_css_class("service-event");
+    } else if message.is_outgoing {
+        bubble.add_css_class("outgoing");
     } else {
-        "incoming"
-    });
-    bubble.set_halign(if message.is_outgoing {
+        bubble.add_css_class("incoming");
+    }
+    bubble.set_halign(if is_service {
+        Align::Center
+    } else if message.is_outgoing {
         Align::End
     } else {
         Align::Start
     });
 
-    if !message.is_outgoing && !message.sender_name.is_empty() {
+    if !is_service && !message.is_outgoing && !message.sender_name.is_empty() {
         let sender = Label::new(Some(&message.sender_name));
         sender.set_xalign(0.0);
         sender.add_css_class("heading");
@@ -269,6 +281,10 @@ fn build_message_bubble(message: &MessageItem) -> MessageRow {
     text.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
     text.set_max_width_chars(60);
     text.set_selectable(true);
+    text.add_css_class("message-text");
+    if is_emoji_only(&message.text) {
+        text.add_css_class("emoji-only");
+    }
     set_message_text(&text, message);
 
     let photo_container = GtkBox::new(Orientation::Vertical, 4);
@@ -316,7 +332,9 @@ fn build_message_bubble(message: &MessageItem) -> MessageRow {
     metadata.append(&time);
     bubble.append(&metadata);
 
-    if message.is_outgoing {
+    if is_service {
+        alignment.append(&bubble);
+    } else if message.is_outgoing {
         let spacer = GtkBox::new(Orientation::Horizontal, 0);
         spacer.set_hexpand(true);
         alignment.append(&spacer);
@@ -333,6 +351,20 @@ fn build_message_bubble(message: &MessageItem) -> MessageRow {
     row.edited = edited;
     row.status = status;
     row
+}
+
+fn is_emoji_only(text: &str) -> bool {
+    if text.is_empty() {
+        return false;
+    }
+    let has_emoji_symbol = text
+        .chars()
+        .any(|character| !character.is_ascii() && !character.is_alphanumeric());
+    let has_keycap = text.contains('\u{20e3}');
+    has_emoji_symbol
+        && text.chars().all(|character| {
+            !character.is_alphanumeric() || (has_keycap && character.is_ascii_digit())
+        })
 }
 
 fn set_message_text(label: &Label, message: &MessageItem) {
@@ -397,5 +429,17 @@ fn status_text(status: MessageStatus) -> String {
         MessageStatus::Sent => gettext("Sent"),
         MessageStatus::Read => gettext("Read"),
         MessageStatus::Failed => gettext("Failed"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_emoji_only;
+
+    #[test]
+    fn recognizes_emoji_only_strings_but_not_emoji_surrounded_by_words() {
+        assert!(is_emoji_only("👨‍👩‍👧‍👦❤️‍🔥🫶"));
+        assert!(is_emoji_only("1️⃣"));
+        assert!(!is_emoji_only("hello 😀"));
     }
 }

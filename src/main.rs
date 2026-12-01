@@ -1258,6 +1258,11 @@ fn send_message(state: &Rc<ApplicationState>, text: &str) -> bool {
 fn process_message_update(state: &Rc<ApplicationState>, account_id: &str, update: &Value) {
     match update.get("@type").and_then(Value::as_str) {
         Some("user") => process_user_response(state, account_id, update),
+        Some("updateUser") => {
+            if let Some(user) = update.get("user") {
+                process_user_response(state, account_id, user);
+            }
+        }
         Some("messages") => process_history_response(state, account_id, update),
         Some("updateNewMessage") => process_new_message(state, account_id, update),
         Some("updateMessageSendSucceeded") => {
@@ -1301,6 +1306,21 @@ fn process_user_response(state: &Rc<ApplicationState>, account_id: &str, update:
     .filter(|part| !part.is_empty())
     .collect::<Vec<_>>()
     .join(" ");
+    let name = if name.is_empty() {
+        update
+            .pointer("/usernames/active_usernames/0")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                update
+                    .pointer("/usernames/editable_username")
+                    .and_then(Value::as_str)
+            })
+            .or_else(|| update.get("username").and_then(Value::as_str))
+            .filter(|username| !username.trim().is_empty())
+            .map(|username| format!("@{}", username.trim().trim_start_matches('@')))
+    } else {
+        Some(name)
+    };
     let (chat_id, messages, updated_chat_list) = {
         let mut sessions = state.sessions.borrow_mut();
         let Some(session) = sessions.get_mut(account_id) else {
@@ -1308,9 +1328,19 @@ fn process_user_response(state: &Rc<ApplicationState>, account_id: &str, update:
         };
         session.chat_store.apply_user(update);
         session.requested_user_ids.remove(&user_id);
-        if !name.is_empty() {
+        if let Some(name) = name.as_ref() {
             session.user_names.insert(user_id, name.clone());
-            session.message_store.update_sender_name(user_id, &name);
+            session.message_store.update_sender_name(user_id, name);
+        }
+        let changed_service_messages = session
+            .message_store
+            .refresh_service_messages_for_user(user_id, &session.user_names);
+        for message in changed_service_messages {
+            session.chat_store.update_last_message_preview_if_id(
+                message.chat_id,
+                message.id,
+                &message.text,
+            );
         }
         (
             session.open_chat_id,
@@ -1338,14 +1368,17 @@ fn process_message_content_update(state: &Rc<ApplicationState>, account_id: &str
     ) else {
         return;
     };
-    let (message, is_open_chat, updated_chats) = {
+    let (message, is_open_chat, updated_chats, requested_users) = {
         let mut sessions = state.sessions.borrow_mut();
         let Some(session) = sessions.get_mut(account_id) else {
             return;
         };
-        let mut message = session
-            .message_store
-            .update_content(chat_id, message_id, content);
+        let mut message = session.message_store.update_content_with_user_names(
+            chat_id,
+            message_id,
+            content,
+            &session.user_names,
+        );
         if let Some(file_id) = message
             .as_ref()
             .and_then(|message| message.photo.as_ref())
@@ -1362,12 +1395,23 @@ fn process_message_content_update(state: &Rc<ApplicationState>, account_id: &str
         let preview_updated = session
             .chat_store
             .update_last_message_content(chat_id, message_id, content);
+        let requested_users = message
+            .as_ref()
+            .into_iter()
+            .flat_map(|message| message.service_user_ids.iter().copied())
+            .filter(|user_id| {
+                !session.user_names.contains_key(user_id)
+                    && session.requested_user_ids.insert(*user_id)
+            })
+            .collect();
         (
             message,
             session.open_chat_id == Some(chat_id),
             preview_updated.then(|| session.chat_store.ordered_chats()),
+            requested_users,
         )
     };
+    request_sender_users(state, account_id, requested_users);
 
     if state.active_account_id.borrow().as_str() != account_id {
         return;
@@ -1454,13 +1498,12 @@ fn process_history_response(state: &Rc<ApplicationState>, account_id: &str, upda
         let mut message_ids = Vec::new();
         let mut requested_users = Vec::new();
         for raw_message in raw_messages {
-            let Some((message, requested_user)) = prepare_message(session, raw_message) else {
+            let Some((message, message_requested_users)) = prepare_message(session, raw_message)
+            else {
                 continue;
             };
             message_ids.push(message.id);
-            if let Some(user_id) = requested_user {
-                requested_users.push(user_id);
-            }
+            requested_users.extend(message_requested_users);
             session.message_store.upsert(message);
         }
         let ordered_messages = session.message_store.ordered();
@@ -1570,16 +1613,14 @@ fn process_new_message(state: &Rc<ApplicationState>, account_id: &str, update: &
         if session.open_chat_id != Some(chat_id) {
             return;
         }
-        let Some((message, requested_user)) = prepare_message(session, message) else {
+        let Some((message, requested_users)) = prepare_message(session, message) else {
             return;
         };
         let message_id = message.id;
         session.message_store.upsert(message);
-        (message_id, requested_user, session.message_store.ordered())
+        (message_id, requested_users, session.message_store.ordered())
     };
-    if let Some(user_id) = result.1 {
-        request_sender_users(state, account_id, vec![user_id]);
-    }
+    request_sender_users(state, account_id, result.1);
     if state.active_account_id.borrow().as_str() == account_id {
         state.main_view.set_messages(chat_id, &result.2);
         request_photo_downloads(state, account_id, &result.2);
@@ -1605,15 +1646,13 @@ fn process_message_send_succeeded(state: &Rc<ApplicationState>, account_id: &str
         if session.open_chat_id != Some(chat_id) {
             return;
         }
-        let Some((message, requested_user)) = prepare_message(session, message) else {
+        let Some((message, requested_users)) = prepare_message(session, message) else {
             return;
         };
         session.message_store.replace(chat_id, old_id, message);
-        (requested_user, session.message_store.ordered())
+        (requested_users, session.message_store.ordered())
     };
-    if let Some(user_id) = requested_user {
-        request_sender_users(state, account_id, vec![user_id]);
-    }
+    request_sender_users(state, account_id, requested_user);
     if state.active_account_id.borrow().as_str() == account_id {
         state.main_view.set_messages(chat_id, &messages);
         request_photo_downloads(state, account_id, &messages);
@@ -1733,8 +1772,25 @@ fn process_deleted_messages(state: &Rc<ApplicationState>, account_id: &str, upda
 fn prepare_message(
     session: &mut AccountSession,
     raw_message: &Value,
-) -> Option<(MessageItem, Option<i64>)> {
-    let chat_id = raw_message.get("chat_id").and_then(Value::as_i64)?;
+) -> Option<(MessageItem, Vec<i64>)> {
+    let content_type = raw_message
+        .pointer("/content/@type")
+        .and_then(Value::as_str)
+        .unwrap_or("<missing>");
+    let source_text = raw_message
+        .pointer("/content/text/text")
+        .and_then(Value::as_str);
+    let trace_special = content_type.starts_with("messageChat")
+        || content_type == "messageAnimatedEmoji"
+        || (content_type == "messageText" && source_text.is_some_and(|text| !text.is_ascii()));
+    let Some(chat_id) = raw_message.get("chat_id").and_then(Value::as_i64) else {
+        if trace_special {
+            eprintln!(
+                "TDLib special message skipped: content_type={content_type}, missing chat_id"
+            );
+        }
+        return None;
+    };
     let sender_user_id = raw_message
         .pointer("/sender_id/@type")
         .and_then(Value::as_str)
@@ -1753,8 +1809,24 @@ fn prepare_message(
             }
         })
         .unwrap_or_else(|| gettext("Unknown sender"));
-    let mut message =
-        MessageItem::from_tdlib(raw_message, resolved_name.as_deref(), &fallback_name)?;
+    let Some(mut message) = MessageItem::from_tdlib_with_user_names(
+        raw_message,
+        resolved_name.as_deref(),
+        &fallback_name,
+        &session.user_names,
+    ) else {
+        if trace_special {
+            eprintln!("TDLib special message skipped: content_type={content_type}");
+        }
+        return None;
+    };
+    if trace_special {
+        eprintln!(
+            "TDLib special message parsed: content_type={content_type}, service={}, text_chars={}",
+            message.service_action.is_some(),
+            message.text.chars().count()
+        );
+    }
     let last_read_outbox_message_id = session
         .chat_store
         .last_read_outbox_message_id(chat_id)
@@ -1771,10 +1843,17 @@ fn prepare_message(
             photo.is_downloading_completed = true;
         }
     }
-    let requested_user = message.sender_user_id.filter(|user_id| {
-        !session.user_names.contains_key(user_id) && session.requested_user_ids.insert(*user_id)
-    });
-    Some((message, requested_user))
+    let requested_users = message
+        .sender_user_id
+        .into_iter()
+        .chain(message.service_user_ids.iter().copied())
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .filter(|user_id| {
+            !session.user_names.contains_key(user_id) && session.requested_user_ids.insert(*user_id)
+        })
+        .collect();
+    Some((message, requested_users))
 }
 
 fn request_photo_downloads(

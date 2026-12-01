@@ -3,3 +3,4 @@ po/locale/
 **/*.rs.bk
 .env
 .env.local
+roadmap_e_prompt_adwagram.md
