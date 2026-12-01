@@ -1,0 +1,10 @@
+src/main.rs
+src/telegram/accounts.rs
+src/telegram/client.rs
+src/telegram/models.rs
+src/telegram/messages.rs
+src/ui/chat_row.rs
+src/ui/chat_view.rs
+src/ui/login_wizard.rs
+src/ui/preferences.rs
+src/ui/window.rs

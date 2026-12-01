@@ -1,0 +1,30 @@
+.message-list {
+  background: transparent;
+}
+
+.message-bubble {
+  border-radius: 12px;
+  padding: 8px 12px;
+}
+
+.message-bubble.incoming {
+  background-color: @card_bg_color;
+  color: @view_fg_color;
+}
+
+.message-bubble.outgoing {
+  background-color: @accent_bg_color;
+  color: @accent_fg_color;
+}
+
+.message-bubble.outgoing label {
+  color: @accent_fg_color;
+}
+
+.message-metadata {
+  color: alpha(@view_fg_color, 0.72);
+}
+
+.message-bubble.outgoing .message-metadata {
+  color: alpha(@accent_fg_color, 0.82);
+}

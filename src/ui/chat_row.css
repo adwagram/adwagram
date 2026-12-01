@@ -1,0 +1,12 @@
+.unread-badge {
+  background-color: @accent_bg_color;
+  color: @accent_fg_color;
+  border-radius: 9999px;
+  padding: 2px 6px;
+  min-width: 20px;
+}
+
+.unread-badge.muted {
+  background-color: @borders;
+  color: @theme_fg_color;
+}
