@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gtk4::prelude::*;
 use gtk4::{
-    gio, Box as GtkBox, Button, Entry, Label, ListBox, ListBoxRow, MenuButton, Orientation,
-    PolicyType, ScrolledWindow, SearchEntry, SelectionMode,
+    gio, Box as GtkBox, Button, CheckButton, Entry, Label, ListBox, ListBoxRow, MenuButton,
+    Orientation, Picture, PolicyType, ScrolledWindow, SearchEntry, SelectionMode,
 };
 use libadwaita::{
     HeaderBar, NavigationPage, NavigationSplitView, StatusPage, Toast, ToastOverlay, ToolbarView,
@@ -37,6 +37,20 @@ pub enum ComposerMode {
 pub struct ComposerSubmission {
     pub text: String,
     pub mode: ComposerMode,
+    pub attachment: Option<AttachmentSubmission>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AttachmentKind {
+    Photo,
+    Document,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AttachmentSubmission {
+    pub path: String,
+    pub kind: AttachmentKind,
+    pub caption: String,
 }
 
 pub struct MainView {
@@ -57,10 +71,16 @@ pub struct MainView {
     chat_view: ChatView,
     message_entry: Entry,
     send_button: Button,
+    attachment_button: Button,
     composer_mode: Rc<RefCell<ComposerMode>>,
     saved_draft: Rc<RefCell<Option<String>>>,
     composer_context: GtkBox,
     composer_context_label: Label,
+    attachment_preview: GtkBox,
+    attachment_picture: Picture,
+    attachment_filename: Label,
+    caption_entry: Entry,
+    pending_attachment: Rc<RefCell<Option<AttachmentSubmission>>>,
     chat_selected_handler: Rc<RefCell<Option<ChatSelectedHandler>>>,
     send_message_handler: Rc<RefCell<Option<SendMessageHandler>>>,
     message_action_handler: Rc<RefCell<Option<MessageActionHandler>>>,
@@ -139,6 +159,12 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
     input_box.set_margin_start(12);
     input_box.set_margin_end(12);
 
+    let attachment_button = Button::builder()
+        .icon_name("mail-attachment-symbolic")
+        .tooltip_text(gettext("Attach a file"))
+        .build();
+    attachment_button.add_css_class("flat");
+
     let message_entry = Entry::builder()
         .placeholder_text(gettext("Write a message..."))
         .hexpand(true)
@@ -152,9 +178,57 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
     send_button.add_css_class("circular");
     message_entry.set_sensitive(false);
     send_button.set_sensitive(false);
+    attachment_button.set_sensitive(false);
 
     let composer_mode = Rc::new(RefCell::new(ComposerMode::Normal));
     let saved_draft = Rc::new(RefCell::new(None));
+    let pending_attachment = Rc::new(RefCell::new(None::<AttachmentSubmission>));
+
+    let attachment_preview = GtkBox::new(Orientation::Vertical, 8);
+    attachment_preview.add_css_class("composer-context");
+    attachment_preview.set_margin_top(6);
+    attachment_preview.set_margin_start(12);
+    attachment_preview.set_margin_end(12);
+    let attachment_summary = GtkBox::new(Orientation::Horizontal, 8);
+    let attachment_picture = Picture::new();
+    attachment_picture.set_can_shrink(true);
+    attachment_picture.set_content_fit(gtk4::ContentFit::Contain);
+    attachment_picture.set_size_request(96, 72);
+    attachment_picture.set_visible(false);
+    let attachment_filename = Label::new(None);
+    attachment_filename.set_xalign(0.0);
+    attachment_filename.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
+    attachment_filename.set_hexpand(true);
+    attachment_summary.append(&attachment_picture);
+    attachment_summary.append(&attachment_filename);
+    attachment_preview.append(&attachment_summary);
+
+    let attachment_options = GtkBox::new(Orientation::Horizontal, 12);
+    let photo_option = CheckButton::with_label(&gettext("Send as photo"));
+    let document_option = CheckButton::builder()
+        .label(gettext("Send as document"))
+        .group(&photo_option)
+        .build();
+    attachment_options.append(&photo_option);
+    attachment_options.append(&document_option);
+    attachment_preview.append(&attachment_options);
+
+    let caption_entry = Entry::builder()
+        .placeholder_text(gettext("Add a caption (optional)"))
+        .hexpand(true)
+        .build();
+    attachment_preview.append(&caption_entry);
+
+    let attachment_actions = GtkBox::new(Orientation::Horizontal, 8);
+    attachment_actions.set_halign(gtk4::Align::End);
+    let cancel_attachment_button = Button::with_label(&gettext("Cancel"));
+    let attachment_send_button = Button::with_label(&gettext("Send"));
+    attachment_send_button.add_css_class("suggested-action");
+    attachment_actions.append(&cancel_attachment_button);
+    attachment_actions.append(&attachment_send_button);
+    attachment_preview.append(&attachment_actions);
+    attachment_preview.set_visible(false);
+
     let composer_context = GtkBox::new(Orientation::Horizontal, 8);
     composer_context.add_css_class("composer-context");
     composer_context.set_margin_top(6);
@@ -180,8 +254,11 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
     let context_for_button = composer_context.clone();
     let context_label_for_button = composer_context_label.clone();
     let button_for_button = send_button.clone();
+    let attach_button_for_button = attachment_button.clone();
     let draft_for_button = saved_draft.clone();
+    let mode_for_button_state = composer_mode.clone();
     send_button.connect_clicked(move |_| {
+        let was_editing = matches!(*mode_for_button_state.borrow(), ComposerMode::Edit(_));
         submit_message(
             &entry_for_button,
             &mode_for_button,
@@ -191,6 +268,9 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
             &draft_for_button,
             &handler_for_button,
         );
+        if was_editing && !matches!(*mode_for_button_state.borrow(), ComposerMode::Edit(_)) {
+            attach_button_for_button.set_sensitive(true);
+        }
     });
 
     let handler_for_entry = send_message_handler.clone();
@@ -199,9 +279,12 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
     let context_for_entry = composer_context.clone();
     let context_label_for_entry = composer_context_label.clone();
     let button_for_entry = send_button.clone();
+    let attach_button_for_entry = attachment_button.clone();
     let draft_for_entry = saved_draft.clone();
+    let mode_for_entry_state = composer_mode.clone();
     message_entry.connect_activate(move |_| {
         if send_on_enter.get() {
+            let was_editing = matches!(*mode_for_entry_state.borrow(), ComposerMode::Edit(_));
             submit_message(
                 &entry_for_activate,
                 &mode_for_entry,
@@ -211,6 +294,177 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
                 &draft_for_entry,
                 &handler_for_entry,
             );
+            if was_editing && !matches!(*mode_for_entry_state.borrow(), ComposerMode::Edit(_)) {
+                attach_button_for_entry.set_sensitive(true);
+            }
+        }
+    });
+
+    let pending_for_photo = pending_attachment.clone();
+    photo_option.connect_toggled(move |option| {
+        if option.is_active() {
+            if let Some(attachment) = pending_for_photo.borrow_mut().as_mut() {
+                attachment.kind = AttachmentKind::Photo;
+            }
+        }
+    });
+    let pending_for_document = pending_attachment.clone();
+    document_option.connect_toggled(move |option| {
+        if option.is_active() {
+            if let Some(attachment) = pending_for_document.borrow_mut().as_mut() {
+                attachment.kind = AttachmentKind::Document;
+            }
+        }
+    });
+
+    let preview_for_picker = attachment_preview.clone();
+    let picture_for_picker = attachment_picture.clone();
+    let filename_for_picker = attachment_filename.clone();
+    let photo_for_picker = photo_option.clone();
+    let document_for_picker = document_option.clone();
+    let caption_for_picker = caption_entry.clone();
+    let pending_for_picker = pending_attachment.clone();
+    let entry_for_picker = message_entry.clone();
+    let send_for_picker = send_button.clone();
+    let attachment_button_for_picker = attachment_button.clone();
+    let mode_for_picker = composer_mode.clone();
+    attachment_button.connect_clicked(move |button| {
+        if matches!(*mode_for_picker.borrow(), ComposerMode::Edit(_)) {
+            return;
+        }
+
+        let preview = preview_for_picker.clone();
+        let picture = picture_for_picker.clone();
+        let filename_label = filename_for_picker.clone();
+        let photo_option = photo_for_picker.clone();
+        let document_option = document_for_picker.clone();
+        let caption = caption_for_picker.clone();
+        let pending = pending_for_picker.clone();
+        let entry = entry_for_picker.clone();
+        let send = send_for_picker.clone();
+        let attachment_button = attachment_button_for_picker.clone();
+        let dialog = gtk4::FileDialog::builder()
+            .title(gettext("Select a file to send"))
+            .accept_label(gettext("Attach"))
+            .build();
+        let parent = button
+            .root()
+            .and_then(|root| root.downcast::<gtk4::Window>().ok());
+        dialog.open(
+            parent.as_ref(),
+            None::<&gio::Cancellable>,
+            move |result| match result {
+                Ok(file) => {
+                    let Some(path) = file.path() else {
+                        eprintln!("Selected attachment has no local filesystem path");
+                        return;
+                    };
+                    let Some(path_string) = path.to_str() else {
+                        eprintln!("Selected attachment path is not valid UTF-8");
+                        return;
+                    };
+                    let content_type = gio::content_type_guess(Some(path.as_path()), &[]).0;
+                    let is_image = is_image_content_type(content_type.as_str());
+                    let filename = file
+                        .basename()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| path.display().to_string());
+
+                    *pending.borrow_mut() = Some(AttachmentSubmission {
+                        path: path_string.to_owned(),
+                        kind: if is_image {
+                            AttachmentKind::Photo
+                        } else {
+                            AttachmentKind::Document
+                        },
+                        caption: String::new(),
+                    });
+                    filename_label.set_text(&filename);
+                    picture.set_filename(if is_image { Some(path.as_path()) } else { None });
+                    picture.set_visible(is_image);
+                    photo_option.set_sensitive(is_image);
+                    photo_option.set_active(is_image);
+                    document_option.set_active(!is_image);
+                    caption.set_text("");
+                    preview.set_visible(true);
+                    entry.set_sensitive(false);
+                    send.set_sensitive(false);
+                    attachment_button.set_sensitive(false);
+                }
+                Err(error) if error.matches(gio::IOErrorEnum::Cancelled) => {}
+                Err(error) => eprintln!("Could not open attachment picker: {error}"),
+            },
+        );
+    });
+
+    let pending_for_cancel = pending_attachment.clone();
+    let preview_for_cancel = attachment_preview.clone();
+    let picture_for_cancel = attachment_picture.clone();
+    let filename_for_cancel = attachment_filename.clone();
+    let caption_for_cancel = caption_entry.clone();
+    let entry_for_cancel_attachment = message_entry.clone();
+    let send_for_cancel_attachment = send_button.clone();
+    let attach_for_cancel = attachment_button.clone();
+    cancel_attachment_button.connect_clicked(move |_| {
+        clear_attachment_preview(
+            &pending_for_cancel,
+            &preview_for_cancel,
+            &picture_for_cancel,
+            &filename_for_cancel,
+            &caption_for_cancel,
+        );
+        entry_for_cancel_attachment.set_sensitive(true);
+        send_for_cancel_attachment.set_sensitive(true);
+        attach_for_cancel.set_sensitive(true);
+    });
+
+    let pending_for_send = pending_attachment.clone();
+    let caption_for_send = caption_entry.clone();
+    let mode_for_attachment_send = composer_mode.clone();
+    let handler_for_attachment_send = send_message_handler.clone();
+    let preview_for_send = attachment_preview.clone();
+    let picture_for_send = attachment_picture.clone();
+    let filename_for_send = attachment_filename.clone();
+    let entry_for_attachment_send = message_entry.clone();
+    let context_for_attachment_send = composer_context.clone();
+    let context_label_for_attachment_send = composer_context_label.clone();
+    let button_for_attachment_send = send_button.clone();
+    let draft_for_attachment_send = saved_draft.clone();
+    let attach_for_send = attachment_button.clone();
+    attachment_send_button.connect_clicked(move |_| {
+        let Some(mut attachment) = pending_for_send.borrow().clone() else {
+            return;
+        };
+        if matches!(*mode_for_attachment_send.borrow(), ComposerMode::Edit(_)) {
+            return;
+        }
+        attachment.caption = caption_for_send.text().to_string();
+        let submission = ComposerSubmission {
+            text: String::new(),
+            mode: *mode_for_attachment_send.borrow(),
+            attachment: Some(attachment),
+        };
+        let send = handler_for_attachment_send.borrow().clone();
+        if send.is_some_and(|send| send(submission)) {
+            clear_attachment_preview(
+                &pending_for_send,
+                &preview_for_send,
+                &picture_for_send,
+                &filename_for_send,
+                &caption_for_send,
+            );
+            entry_for_attachment_send.set_sensitive(true);
+            button_for_attachment_send.set_sensitive(true);
+            attach_for_send.set_sensitive(true);
+            reset_composer(
+                &mode_for_attachment_send,
+                &entry_for_attachment_send,
+                &context_for_attachment_send,
+                &context_label_for_attachment_send,
+                &button_for_attachment_send,
+                &draft_for_attachment_send,
+                false,
+            );
         }
     });
 
@@ -219,6 +473,8 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
     let context_for_cancel = composer_context.clone();
     let context_label_for_cancel = composer_context_label.clone();
     let button_for_cancel = send_button.clone();
+    let attach_button_for_cancel = attachment_button.clone();
+    let preview_for_context_cancel = attachment_preview.clone();
     let draft_for_cancel = saved_draft.clone();
     cancel_context_button.connect_clicked(move |_| {
         let restore_draft = matches!(*mode_for_cancel.borrow(), ComposerMode::Edit(_));
@@ -231,11 +487,14 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
             &draft_for_cancel,
             restore_draft,
         );
+        attach_button_for_cancel.set_sensitive(!preview_for_context_cancel.is_visible());
     });
 
+    input_box.append(&attachment_button);
     input_box.append(&message_entry);
     input_box.append(&send_button);
     let composer_box = GtkBox::new(Orientation::Vertical, 0);
+    composer_box.append(&attachment_preview);
     composer_box.append(&composer_context);
     composer_box.append(&input_box);
 
@@ -273,6 +532,12 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
     let chat_view_for_selection = chat_view.clone();
     let message_entry_for_selection = message_entry.clone();
     let send_button_for_selection = send_button.clone();
+    let attachment_button_for_selection = attachment_button.clone();
+    let pending_for_selection = pending_attachment.clone();
+    let preview_for_selection = attachment_preview.clone();
+    let picture_for_selection = attachment_picture.clone();
+    let filename_for_selection = attachment_filename.clone();
+    let caption_for_selection = caption_entry.clone();
     let composer_mode_for_selection = composer_mode.clone();
     let composer_context_for_selection = composer_context.clone();
     let composer_context_label_for_selection = composer_context_label.clone();
@@ -288,6 +553,14 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
             content_toolbar_for_selection.set_content(Some(&empty_status_for_selection));
             message_entry_for_selection.set_sensitive(false);
             send_button_for_selection.set_sensitive(false);
+            attachment_button_for_selection.set_sensitive(false);
+            clear_attachment_preview(
+                &pending_for_selection,
+                &preview_for_selection,
+                &picture_for_selection,
+                &filename_for_selection,
+                &caption_for_selection,
+            );
             message_entry_for_selection.set_text("");
             reset_composer(
                 &composer_mode_for_selection,
@@ -298,6 +571,7 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
                 &saved_draft_for_selection,
                 false,
             );
+            attachment_button_for_selection.set_sensitive(false);
             chat_view_for_selection.clear();
             if let Some(handler) = handler_for_selection.borrow().as_ref() {
                 handler(None);
@@ -317,6 +591,14 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
             chat_view_for_selection.clear();
             message_entry_for_selection.set_sensitive(true);
             send_button_for_selection.set_sensitive(true);
+            attachment_button_for_selection.set_sensitive(true);
+            clear_attachment_preview(
+                &pending_for_selection,
+                &preview_for_selection,
+                &picture_for_selection,
+                &filename_for_selection,
+                &caption_for_selection,
+            );
             message_entry_for_selection.set_text("");
             reset_composer(
                 &composer_mode_for_selection,
@@ -384,6 +666,12 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
         let empty_status = empty_status.clone();
         let message_entry = message_entry.clone();
         let send_button = send_button.clone();
+        let attachment_button = attachment_button.clone();
+        let pending_attachment = pending_attachment.clone();
+        let attachment_preview = attachment_preview.clone();
+        let attachment_picture = attachment_picture.clone();
+        let attachment_filename = attachment_filename.clone();
+        let caption_entry = caption_entry.clone();
         let composer_mode = composer_mode.clone();
         let saved_draft = saved_draft.clone();
         let composer_context = composer_context.clone();
@@ -495,6 +783,14 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
                 content_toolbar.set_content(Some(&empty_status));
                 message_entry.set_sensitive(false);
                 send_button.set_sensitive(false);
+                attachment_button.set_sensitive(false);
+                clear_attachment_preview(
+                    &pending_attachment,
+                    &attachment_preview,
+                    &attachment_picture,
+                    &attachment_filename,
+                    &caption_entry,
+                );
                 message_entry.set_text("");
                 reset_composer(
                     &composer_mode,
@@ -505,6 +801,7 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
                     &saved_draft,
                     false,
                 );
+                attachment_button.set_sensitive(false);
                 chat_view.clear();
             }
 
@@ -578,10 +875,16 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
         chat_view,
         message_entry,
         send_button,
+        attachment_button,
         composer_mode,
         saved_draft,
         composer_context,
         composer_context_label,
+        attachment_preview,
+        attachment_picture,
+        attachment_filename,
+        caption_entry,
+        pending_attachment,
         chat_selected_handler,
         send_message_handler,
         message_action_handler,
@@ -640,6 +943,8 @@ impl MainView {
                 true,
             );
         }
+        self.attachment_button
+            .set_sensitive(!self.attachment_preview.is_visible());
         *self.composer_mode.borrow_mut() = ComposerMode::Reply(message.id);
         let excerpt = message
             .caption
@@ -660,6 +965,16 @@ impl MainView {
         if !matches!(*self.composer_mode.borrow(), ComposerMode::Edit(_)) {
             *self.saved_draft.borrow_mut() = Some(self.message_entry.text().to_string());
         }
+        clear_attachment_preview(
+            &self.pending_attachment,
+            &self.attachment_preview,
+            &self.attachment_picture,
+            &self.attachment_filename,
+            &self.caption_entry,
+        );
+        self.message_entry.set_sensitive(true);
+        self.send_button.set_sensitive(true);
+        self.attachment_button.set_sensitive(false);
         *self.composer_mode.borrow_mut() = ComposerMode::Edit(message.id);
         self.message_entry.set_text(&message.text);
         self.composer_context_label.set_text(&gettext_format(
@@ -745,6 +1060,14 @@ impl MainView {
         self.content_toolbar.set_content(Some(&self.empty_status));
         self.message_entry.set_sensitive(false);
         self.send_button.set_sensitive(false);
+        self.attachment_button.set_sensitive(false);
+        clear_attachment_preview(
+            &self.pending_attachment,
+            &self.attachment_preview,
+            &self.attachment_picture,
+            &self.attachment_filename,
+            &self.caption_entry,
+        );
         self.message_entry.set_text("");
         reset_composer(
             &self.composer_mode,
@@ -755,6 +1078,7 @@ impl MainView {
             &self.saved_draft,
             false,
         );
+        self.attachment_button.set_sensitive(false);
         self.chat_view.clear();
         self.updating_selection.set(false);
         if let Some(handler) = self.chat_selected_handler.borrow().as_ref() {
@@ -779,6 +1103,7 @@ fn submit_message(
     let submission = ComposerSubmission {
         text,
         mode: *mode.borrow(),
+        attachment: None,
     };
     let send = handler.borrow().clone();
     if send.is_some_and(|send| send(submission.clone())) {
@@ -832,6 +1157,27 @@ fn reset_composer(
     }
 }
 
+fn clear_attachment_preview(
+    pending: &Rc<RefCell<Option<AttachmentSubmission>>>,
+    preview: &GtkBox,
+    picture: &Picture,
+    filename: &Label,
+    caption: &Entry,
+) {
+    pending.borrow_mut().take();
+    preview.set_visible(false);
+    picture.set_filename(None::<&std::path::Path>);
+    picture.set_visible(false);
+    filename.set_text("");
+    caption.set_text("");
+}
+
+fn is_image_content_type(content_type: &str) -> bool {
+    gio::content_type_get_mime_type(content_type)
+        .is_some_and(|mime_type| mime_type.starts_with("image/"))
+}
+
+#[allow(deprecated)]
 fn show_forward_dialog(
     parent: Option<gtk4::Window>,
     chats: Vec<ChatItem>,
@@ -938,6 +1284,7 @@ fn show_forward_dialog(
     dialog.present();
 }
 
+#[allow(deprecated)]
 fn show_delete_dialog(parent: Option<gtk4::Window>, on_select: impl Fn(bool) + 'static) {
     let dialog = gtk4::Dialog::builder()
         .title(gettext("Delete message"))
@@ -985,4 +1332,17 @@ fn show_delete_dialog(parent: Option<gtk4::Window>, on_select: impl Fn(bool) + '
         dialog_for_everyone.close();
     });
     dialog.present();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_image_content_type;
+
+    #[test]
+    fn identifies_image_content_types_for_photo_uploads() {
+        assert!(is_image_content_type("image/png"));
+        assert!(is_image_content_type("image/jpeg"));
+        assert!(!is_image_content_type("application/pdf"));
+        assert!(!is_image_content_type("text/plain"));
+    }
 }

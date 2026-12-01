@@ -4,7 +4,10 @@ mod ui;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
+use std::thread;
 
 use gtk4::gio;
 use gtk4::prelude::*;
@@ -14,12 +17,13 @@ use serde_json::{json, Value};
 
 use i18n::{gettext, gettext_format};
 use telegram::accounts::AccountManager;
+use telegram::attachments::{photo_output_path, prepare_photo_as_jpeg};
 use telegram::client::{Client, TdlibRuntime};
 use telegram::messages::{MessageItem, MessageStatus, MessageStore};
 use telegram::models::ChatStore;
 use ui::chat_view::MessageAction;
 use ui::login_wizard::LoginWizard;
-use ui::window::{ComposerMode, ComposerSubmission, MainView};
+use ui::window::{AttachmentKind, ComposerMode, ComposerSubmission, MainView};
 
 const APP_ID: &str = "io.github.adwagram.AdwaGram";
 
@@ -33,6 +37,9 @@ struct AccountSession {
     message_store: MessageStore,
     pending_reply_sends: HashMap<String, ReplyPreview>,
     next_reply_send_id: u64,
+    pending_photo_paths_by_extra: HashMap<String, PathBuf>,
+    photo_paths_by_message_id: HashMap<i64, PathBuf>,
+    next_attachment_send_id: u64,
     downloaded_photo_paths: HashMap<i64, String>,
     requested_photo_file_ids: HashSet<i64>,
     requested_reply_message_ids: HashSet<(i64, i64)>,
@@ -383,6 +390,9 @@ fn start_account(state: &Rc<ApplicationState>, account_id: String, show_wizard: 
             message_store: MessageStore::default(),
             pending_reply_sends: HashMap::new(),
             next_reply_send_id: 0,
+            pending_photo_paths_by_extra: HashMap::new(),
+            photo_paths_by_message_id: HashMap::new(),
+            next_attachment_send_id: 0,
             downloaded_photo_paths: HashMap::new(),
             requested_photo_file_ids: HashSet::new(),
             requested_reply_message_ids: HashSet::new(),
@@ -695,9 +705,11 @@ fn process_update(state: &Rc<ApplicationState>, account_id: &str, update: Value)
         if is_logout_request {
             cancel_logout(state, account_id);
         }
+        let mut failed_photo_path = None;
         if let Some(request) = request {
             let mut sessions = state.sessions.borrow_mut();
             if let Some(session) = sessions.get_mut(account_id) {
+                failed_photo_path = session.pending_photo_paths_by_extra.remove(request);
                 let search_generation = request
                     .strip_prefix("adwagram-search-local:")
                     .or_else(|| request.strip_prefix("adwagram-search-server:"))
@@ -728,6 +740,9 @@ fn process_update(state: &Rc<ApplicationState>, account_id: &str, update: Value)
                     session.pending_reply_sends.remove(request);
                 }
             }
+        }
+        if let Some(path) = failed_photo_path {
+            remove_photo_file(&path);
         }
         if code == Some(404) && request == Some("adwagram-load-chats") {
             eprintln!("TDLib loadChats reached the end of the list ({account_id}): {message}");
@@ -1405,6 +1420,9 @@ fn process_reply_send_response(state: &Rc<ApplicationState>, account_id: &str, u
         let Some(preview) = session.pending_reply_sends.remove(extra) else {
             return;
         };
+        if let Some(path) = session.pending_photo_paths_by_extra.remove(extra) {
+            session.photo_paths_by_message_id.insert(message_id, path);
+        }
         let Some((mut sent_message, requested_users)) = prepare_message(session, update) else {
             return;
         };
@@ -1433,6 +1451,43 @@ fn process_reply_send_response(state: &Rc<ApplicationState>, account_id: &str, u
     );
 }
 
+fn process_photo_send_response(state: &Rc<ApplicationState>, account_id: &str, update: &Value) {
+    let Some(extra) = update.get("@extra").and_then(Value::as_str) else {
+        return;
+    };
+    let (Some(chat_id), Some(message_id)) = (
+        update.get("chat_id").and_then(Value::as_i64),
+        update.get("id").and_then(Value::as_i64),
+    ) else {
+        return;
+    };
+    let (messages, requested_users, is_open_chat) = {
+        let mut sessions = state.sessions.borrow_mut();
+        let Some(session) = sessions.get_mut(account_id) else {
+            return;
+        };
+        let Some(path) = session.pending_photo_paths_by_extra.remove(extra) else {
+            return;
+        };
+        session.photo_paths_by_message_id.insert(message_id, path);
+        let Some((sent_message, requested_users)) = prepare_message(session, update) else {
+            return;
+        };
+        session.message_store.upsert(sent_message);
+        (
+            session.message_store.ordered(),
+            requested_users,
+            session.open_chat_id == Some(chat_id),
+        )
+    };
+    request_sender_users(state, account_id, requested_users);
+    request_missing_reply_messages(state, account_id, &messages);
+    if is_open_chat && state.active_account_id.borrow().as_str() == account_id {
+        state.main_view.set_messages(chat_id, &messages);
+        request_photo_downloads(state, account_id, &messages);
+    }
+}
+
 fn chat_id_from_update(update: &Value) -> Option<i64> {
     match update.get("@type").and_then(Value::as_str) {
         Some("chat") => update.get("id").and_then(Value::as_i64),
@@ -1451,8 +1506,30 @@ fn chat_id_from_update(update: &Value) -> Option<i64> {
 }
 
 fn send_message(state: &Rc<ApplicationState>, submission: &ComposerSubmission) -> bool {
+    if submission.attachment.is_some() && matches!(submission.mode, ComposerMode::Edit(_)) {
+        eprintln!("Attachments cannot be sent while editing a message");
+        return false;
+    }
     let account_id = state.active_account_id.borrow().clone();
-    let (client, request, pending_reply_extra) = {
+    let photo_destination = if submission
+        .attachment
+        .as_ref()
+        .is_some_and(|attachment| attachment.kind == AttachmentKind::Photo)
+    {
+        match photo_output_path(&account_id) {
+            Ok(path) => Some(path),
+            Err(error) => {
+                state.main_view.show_toast(&gettext_format(
+                    "Could not prepare or queue photo: {error}",
+                    &[("error", &error)],
+                ));
+                return false;
+            }
+        }
+    } else {
+        None
+    };
+    let (client, mut request, pending_reply_extra, photo_extra) = {
         let mut sessions = state.sessions.borrow_mut();
         let Some(session) = sessions.get_mut(&account_id) else {
             return false;
@@ -1493,8 +1570,91 @@ fn send_message(state: &Rc<ApplicationState>, submission: &ComposerSubmission) -
         } else {
             None
         };
-        (client, request, pending_reply_extra)
+        let photo_extra = if let Some(path) = photo_destination.as_ref() {
+            let extra = if let Some(extra) = pending_reply_extra.as_ref() {
+                extra.clone()
+            } else {
+                session.next_attachment_send_id = session.next_attachment_send_id.wrapping_add(1);
+                format!("adwagram-send-photo:{}", session.next_attachment_send_id)
+            };
+            request["@extra"] = json!(extra);
+            session
+                .pending_photo_paths_by_extra
+                .insert(extra.clone(), path.clone());
+            Some(extra)
+        } else {
+            None
+        };
+        (client, request, pending_reply_extra, photo_extra)
     };
+
+    if let Some(destination) = photo_destination {
+        let Some(attachment) = submission.attachment.as_ref() else {
+            remove_pending_photo_send(
+                state,
+                &account_id,
+                pending_reply_extra.as_deref(),
+                &destination,
+            );
+            return false;
+        };
+        let source = attachment.path.clone();
+        let Some(extra) = photo_extra else {
+            remove_pending_photo_send(
+                state,
+                &account_id,
+                pending_reply_extra.as_deref(),
+                &destination,
+            );
+            return false;
+        };
+        let weak_state = Rc::downgrade(state);
+        let completion_extra = extra.clone();
+        let completion_account_id = account_id.clone();
+        let completion_destination = destination.clone();
+        let (completion_sender, completion_receiver) = async_channel::bounded(1);
+        glib::MainContext::default().spawn_local(async move {
+            let result = completion_receiver.recv().await;
+            let error = match result {
+                Ok(Ok(())) => return,
+                Ok(Err(error)) => error,
+                Err(error) => format!("Photo preparation task stopped unexpectedly: {error}"),
+            };
+            if let Some(state) = weak_state.upgrade() {
+                remove_pending_photo_send(
+                    &state,
+                    &completion_account_id,
+                    Some(&completion_extra),
+                    &completion_destination,
+                );
+                state.main_view.show_toast(&gettext_format(
+                    "Could not prepare or queue photo: {error}",
+                    &[("error", &error)],
+                ));
+            } else {
+                remove_photo_file(&completion_destination);
+            }
+        });
+
+        let worker_client = client.as_ref().clone();
+        let worker_sender = completion_sender.clone();
+        let spawn_result = thread::Builder::new()
+            .name("adwagram-photo-prepare".to_owned())
+            .spawn(move || {
+                let result = prepare_photo_as_jpeg(std::path::Path::new(&source), &destination)
+                    .and_then(|()| {
+                        set_photo_request_path(&mut request, &destination)?;
+                        worker_client.send(request)
+                    });
+                let _ = worker_sender.send_blocking(result);
+            });
+        if let Err(error) = spawn_result {
+            let _ = completion_sender
+                .try_send(Err(format!("Could not start image preparation: {error}")));
+        }
+        return true;
+    }
+
     match client.send(request) {
         Ok(()) => true,
         Err(error) => {
@@ -1507,6 +1667,43 @@ fn send_message(state: &Rc<ApplicationState>, submission: &ComposerSubmission) -
             false
         }
     }
+}
+
+fn remove_pending_photo_send(
+    state: &Rc<ApplicationState>,
+    account_id: &str,
+    extra: Option<&str>,
+    destination: &std::path::Path,
+) {
+    if let Some(session) = state.sessions.borrow_mut().get_mut(account_id) {
+        if let Some(extra) = extra {
+            session.pending_photo_paths_by_extra.remove(extra);
+            session.pending_reply_sends.remove(extra);
+        }
+    }
+    remove_photo_file(destination);
+}
+
+fn remove_photo_file(path: &std::path::Path) {
+    if let Err(error) = fs::remove_file(path) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            eprintln!(
+                "Could not remove temporary photo {}: {error}",
+                path.display()
+            );
+        }
+    }
+}
+
+fn set_photo_request_path(request: &mut Value, path: &Path) -> Result<(), String> {
+    let path = path
+        .to_str()
+        .ok_or_else(|| "Photo cache path is not valid UTF-8".to_owned())?;
+    let photo_path = request
+        .pointer_mut("/input_message_content/photo/path")
+        .ok_or_else(|| "Photo request did not contain a local file path".to_owned())?;
+    *photo_path = json!(path);
+    Ok(())
 }
 
 fn build_message_request(chat_id: i64, submission: &ComposerSubmission) -> Value {
@@ -1524,16 +1721,41 @@ fn build_message_request(chat_id: i64, submission: &ComposerSubmission) -> Value
             }
         }),
         mode => {
-            let mut request = json!({
-                "@type": "sendMessage",
-                "chat_id": chat_id,
-                "input_message_content": {
+            let input_message_content = match submission.attachment.as_ref() {
+                Some(attachment) => {
+                    let input_file = json!({
+                        "@type": "inputFileLocal",
+                        "path": attachment.path
+                    });
+                    let caption = json!({
+                        "@type": "formattedText",
+                        "text": attachment.caption
+                    });
+                    match attachment.kind {
+                        AttachmentKind::Photo => json!({
+                            "@type": "inputMessagePhoto",
+                            "photo": input_file,
+                            "caption": caption
+                        }),
+                        AttachmentKind::Document => json!({
+                            "@type": "inputMessageDocument",
+                            "document": input_file,
+                            "caption": caption
+                        }),
+                    }
+                }
+                None => json!({
                     "@type": "inputMessageText",
                     "text": {
                         "@type": "formattedText",
                         "text": submission.text.clone()
                     }
-                }
+                }),
+            };
+            let mut request = json!({
+                "@type": "sendMessage",
+                "chat_id": chat_id,
+                "input_message_content": input_message_content
             });
             if let ComposerMode::Reply(message_id) = mode {
                 request["reply_to"] = json!({
@@ -1617,6 +1839,14 @@ fn process_message_update(state: &Rc<ApplicationState>, account_id: &str, update
                 .is_some_and(|extra| extra.starts_with("adwagram-send-reply:")) =>
         {
             process_reply_send_response(state, account_id, update);
+        }
+        Some("message")
+            if update
+                .get("@extra")
+                .and_then(Value::as_str)
+                .is_some_and(|extra| extra.starts_with("adwagram-send-photo:")) =>
+        {
+            process_photo_send_response(state, account_id, update);
         }
         Some("message")
             if update
@@ -2094,6 +2324,12 @@ fn process_message_send_succeeded(state: &Rc<ApplicationState>, account_id: &str
     ) else {
         return;
     };
+    let new_id = message.get("id").and_then(Value::as_i64);
+    let mut ids = vec![old_id];
+    if let Some(new_id) = new_id {
+        ids.push(new_id);
+    }
+    cleanup_photo_paths_for_message_ids(state, account_id, &ids);
     let (requested_user, messages) = {
         let mut sessions = state.sessions.borrow_mut();
         let Some(session) = sessions.get_mut(account_id) else {
@@ -2126,6 +2362,11 @@ fn process_message_send_failed(state: &Rc<ApplicationState>, account_id: &str, u
     ) else {
         return;
     };
+    let mut ids = vec![old_id];
+    if let Some(message_id) = message.get("id").and_then(Value::as_i64) {
+        ids.push(message_id);
+    }
+    cleanup_photo_paths_for_message_ids(state, account_id, &ids);
     let messages = {
         let mut sessions = state.sessions.borrow_mut();
         let Some(session) = sessions.get_mut(account_id) else {
@@ -2149,6 +2390,26 @@ fn process_message_send_failed(state: &Rc<ApplicationState>, account_id: &str, u
     if state.active_account_id.borrow().as_str() == account_id {
         state.main_view.set_messages(chat_id, &messages);
         request_photo_downloads(state, account_id, &messages);
+    }
+}
+
+fn cleanup_photo_paths_for_message_ids(
+    state: &Rc<ApplicationState>,
+    account_id: &str,
+    message_ids: &[i64],
+) {
+    let paths = {
+        let mut sessions = state.sessions.borrow_mut();
+        let Some(session) = sessions.get_mut(account_id) else {
+            return;
+        };
+        message_ids
+            .iter()
+            .filter_map(|message_id| session.photo_paths_by_message_id.remove(message_id))
+            .collect::<Vec<_>>()
+    };
+    for path in paths {
+        remove_photo_file(&path);
     }
 }
 
@@ -2759,9 +3020,11 @@ use libadwaita::glib;
 mod tests {
     use super::{
         account_username, build_message_request, notification_excerpt, parse_history_request,
-        should_retry_initial_history, telegram_error_message,
+        set_photo_request_path, should_retry_initial_history, telegram_error_message,
     };
-    use crate::ui::window::{ComposerMode, ComposerSubmission};
+    use crate::ui::window::{
+        AttachmentKind, AttachmentSubmission, ComposerMode, ComposerSubmission,
+    };
     use serde_json::json;
 
     #[test]
@@ -2779,6 +3042,7 @@ mod tests {
             &ComposerSubmission {
                 text: "hello".to_owned(),
                 mode: ComposerMode::Normal,
+                attachment: None,
             },
         );
         assert_eq!(normal["@type"], "sendMessage");
@@ -2793,6 +3057,7 @@ mod tests {
             &ComposerSubmission {
                 text: "answer".to_owned(),
                 mode: ComposerMode::Reply(42),
+                attachment: None,
             },
         );
         assert_eq!(
@@ -2803,11 +3068,68 @@ mod tests {
             }))
         );
 
+        let mut photo = build_message_request(
+            7,
+            &ComposerSubmission {
+                text: String::new(),
+                mode: ComposerMode::Reply(42),
+                attachment: Some(AttachmentSubmission {
+                    path: "/tmp/photo.png".to_owned(),
+                    kind: AttachmentKind::Photo,
+                    caption: "caption".to_owned(),
+                }),
+            },
+        );
+        assert_eq!(
+            photo.pointer("/input_message_content/@type"),
+            Some(&json!("inputMessagePhoto"))
+        );
+        assert_eq!(
+            photo.pointer("/input_message_content/photo/@type"),
+            Some(&json!("inputFileLocal"))
+        );
+        set_photo_request_path(
+            &mut photo,
+            std::path::Path::new("/cache/adwagram/outgoing/photo.jpg"),
+        )
+        .expect("replace photo path with the normalized JPEG");
+        assert_eq!(
+            photo.pointer("/input_message_content/photo/path"),
+            Some(&json!("/cache/adwagram/outgoing/photo.jpg"))
+        );
+        assert_eq!(
+            photo.pointer("/input_message_content/caption/text"),
+            Some(&json!("caption"))
+        );
+        assert_eq!(photo.pointer("/reply_to/message_id"), Some(&json!(42)));
+
+        let document = build_message_request(
+            7,
+            &ComposerSubmission {
+                text: String::new(),
+                mode: ComposerMode::Normal,
+                attachment: Some(AttachmentSubmission {
+                    path: "/tmp/document.pdf".to_owned(),
+                    kind: AttachmentKind::Document,
+                    caption: String::new(),
+                }),
+            },
+        );
+        assert_eq!(
+            document.pointer("/input_message_content/@type"),
+            Some(&json!("inputMessageDocument"))
+        );
+        assert_eq!(
+            document.pointer("/input_message_content/document/path"),
+            Some(&json!("/tmp/document.pdf"))
+        );
+
         let edit = build_message_request(
             7,
             &ComposerSubmission {
                 text: "edited".to_owned(),
                 mode: ComposerMode::Edit(42),
+                attachment: None,
             },
         );
         assert_eq!(edit["@type"], "editMessageText");

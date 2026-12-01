@@ -16,6 +16,7 @@ use crate::i18n::{gettext, gettext_format};
 
 use super::ffi;
 
+#[derive(Clone)]
 pub struct Client {
     client_id: i32,
     requests: Sender<RuntimeCommand>,

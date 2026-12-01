@@ -1,6 +1,8 @@
 # AdwaGram
 
-Client Telegram nativo per GNOME realizzato in **Rust**, **GTK4** e **Libadwaita**, basato su **TDLib**.
+Client Telegram nativo per GNOME realizzato in **Rust**, **GTK4** e
+**Libadwaita**, basato su **TDLib**. La build usa `GtkFileDialog` e richiede
+GTK 4.10 o successivo.
 
 ## Requisiti su Fedora
 
@@ -67,6 +69,17 @@ raggiunge `authorizationStateClosed`; i dati residui non vengono cancellati
 automaticamente e gli identificativi account non vengono riutilizzati.
 Anche per un account aggiuntivo sono richieste le stesse variabili `TG_API_ID`
 e `TG_API_HASH`.
+
+## Invio di immagini
+
+Quando un'immagine viene inviata come foto, AdwaGram la prepara fuori dal
+thread GTK e la converte in JPEG compatibile con i limiti di dimensione e
+rapporto di Telegram; i JPEG già compatibili vengono mantenuti senza
+ricompressione. PNG e altri formati decodificabili vengono quindi inviati come
+foto, con trasparenza composta su sfondo bianco. I file temporanei restano
+disponibili a TDLib fino al completamento o al fallimento dell'invio e poi
+vengono rimossi. Se il formato non è decodificabile o la conversione fallisce,
+l'errore viene mostrato nell'interfaccia.
 
 ## Lista chat
 

@@ -5,8 +5,13 @@ edition = "2021"
 
 [dependencies]
 async-channel = "2"
-gtk4 = { version = "0.9", package = "gtk4", features = ["v4_8"] }
+gtk4 = { version = "0.9", package = "gtk4", features = ["v4_10"] }
 gettext-rs = { version = "0.7", features = ["gettext-system"] }
+image = {
+    version = "0.25",
+    default-features = false,
+    features = ["bmp", "gif", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"],
+}
 libadwaita = { version = "0.7", package = "libadwaita", features = ["v1_5"] }
 qrcode = "0.14"
 serde = { version = "1", features = ["derive"] }

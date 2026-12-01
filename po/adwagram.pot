@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: adwagram 0.1.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-01 14:34+0100\n"
+"POT-Creation-Date: 2026-12-01 15:20+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -18,103 +18,108 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
 
-#: src/main.rs:145
+#: src/main.rs:152
 msgid "Could not select an account."
 msgstr ""
 
-#: src/main.rs:316
+#: src/main.rs:329
 msgid "AdwaGram contributors"
 msgstr ""
 
-#: src/main.rs:363
+#: src/main.rs:376
 #, rust-format
 msgid "Could not initialize TDLib: {error}"
 msgstr ""
 
-#: src/main.rs:620 src/main.rs:2590
+#: src/main.rs:636 src/main.rs:2864
 msgid "Disconnecting from Telegram…"
 msgstr ""
 
-#: src/main.rs:623
+#: src/main.rs:639
 msgid "Closing the Telegram session…"
 msgstr ""
 
-#: src/main.rs:674
+#: src/main.rs:690
 msgid "Unexpected TDLib error"
 msgstr ""
 
-#: src/main.rs:916
+#: src/main.rs:938
 msgid "Waiting for a network connection"
 msgstr ""
 
-#: src/main.rs:922
+#: src/main.rs:944
 msgid "Connection to Telegram restored"
 msgstr ""
 
-#: src/main.rs:1574
+#: src/main.rs:1523 src/main.rs:1631
+#, rust-format
+msgid "Could not prepare or queue photo: {error}"
+msgstr ""
+
+#: src/main.rs:1803
 msgid "Could not delete the message."
 msgstr ""
 
-#: src/main.rs:1594
+#: src/main.rs:1823
 msgid "Could not forward the message."
 msgstr ""
 
-#: src/main.rs:1596
+#: src/main.rs:1825
 msgid "Message forwarded."
 msgstr ""
 
-#: src/main.rs:1833
+#: src/main.rs:2070
 msgid "Could not load chat history"
 msgstr ""
 
-#: src/main.rs:2033 src/main.rs:2040 src/main.rs:2061
+#: src/main.rs:2274 src/main.rs:2281 src/main.rs:2304
 msgid "New message"
 msgstr ""
 
-#: src/main.rs:2250 src/main.rs:2255
+#: src/main.rs:2524 src/main.rs:2529
 msgid "Unknown sender"
 msgstr ""
 
-#: src/main.rs:2460
+#: src/main.rs:2734
 msgid ""
 "Telegram rejected this login attempt with UPDATE_APP_TO_LOGIN (406). It "
 "requires a client update before login can continue."
 msgstr ""
 
-#: src/main.rs:2468
+#: src/main.rs:2742
 #, rust-format
 msgid "Telegram error {code}: {message}"
 msgstr ""
 
-#: src/main.rs:2472
+#: src/main.rs:2746
 #, rust-format
 msgid "Telegram error: {message}"
 msgstr ""
 
-#: src/main.rs:2526
+#: src/main.rs:2800
 msgid "This account is currently disconnecting."
 msgstr ""
 
-#: src/main.rs:2569
+#: src/main.rs:2843
 msgid "This account cannot be disconnected right now."
 msgstr ""
 
-#: src/main.rs:2580
+#: src/main.rs:2854
 msgid "Could not start account disconnection."
 msgstr ""
 
-#: src/main.rs:2612
+#: src/main.rs:2886
 #, rust-format
 msgid ""
 "The account was logged out, but its profile could not be removed: {error}"
 msgstr ""
 
-#: src/main.rs:2730
+#: src/main.rs:3004
 msgid "Could not start AdwaGram"
 msgstr ""
 
 #: src/telegram/accounts.rs:72 src/telegram/accounts.rs:79
-#: src/telegram/client.rs:89 src/telegram/client.rs:96
+#: src/telegram/client.rs:90 src/telegram/client.rs:97
 #, rust-format
 msgid "Could not create {path}: {error}"
 msgstr ""
@@ -168,41 +173,41 @@ msgstr ""
 msgid "Could not read account directory: {error}"
 msgstr ""
 
-#: src/telegram/client.rs:73
+#: src/telegram/client.rs:74
 msgid "TG_API_ID is not set"
 msgstr ""
 
-#: src/telegram/client.rs:75
+#: src/telegram/client.rs:76
 msgid "TG_API_ID must be an integer"
 msgstr ""
 
-#: src/telegram/client.rs:77
+#: src/telegram/client.rs:78
 msgid "TG_API_ID must be positive"
 msgstr ""
 
-#: src/telegram/client.rs:81
+#: src/telegram/client.rs:82
 msgid "TG_API_HASH is not set"
 msgstr ""
 
-#: src/telegram/client.rs:83
+#: src/telegram/client.rs:84
 msgid "TG_API_HASH cannot be empty"
 msgstr ""
 
-#: src/telegram/client.rs:267
+#: src/telegram/client.rs:268
 #, rust-format
 msgid "Could not start td_receive: {error}"
 msgstr ""
 
-#: src/telegram/client.rs:287
+#: src/telegram/client.rs:288
 msgid "TDLib did not return a valid client ID"
 msgstr ""
 
-#: src/telegram/client.rs:300
+#: src/telegram/client.rs:301
 #, rust-format
 msgid "TDLib runtime is unavailable: {error}"
 msgstr ""
 
-#: src/telegram/client.rs:343
+#: src/telegram/client.rs:344
 #, rust-format
 msgid "TDLib channel is unavailable: {error}"
 msgstr ""
@@ -383,7 +388,7 @@ msgstr ""
 msgid "Reply"
 msgstr ""
 
-#: src/ui/chat_view.rs:399 src/ui/window.rs:850
+#: src/ui/chat_view.rs:399 src/ui/window.rs:1196
 msgid "Forward"
 msgstr ""
 
@@ -431,7 +436,7 @@ msgstr ""
 msgid "Sign in with QR code"
 msgstr ""
 
-#: src/ui/login_wizard.rs:188 src/ui/window.rs:129
+#: src/ui/login_wizard.rs:188 src/ui/window.rs:149
 msgid "Welcome to AdwaGram"
 msgstr ""
 
@@ -567,7 +572,7 @@ msgid ""
 "TDLib is unavailable. Check TG_API_ID and TG_API_HASH, then restart the app."
 msgstr ""
 
-#: src/ui/preferences.rs:42 src/ui/window.rs:77
+#: src/ui/preferences.rs:42 src/ui/window.rs:97
 msgid "Preferences"
 msgstr ""
 
@@ -651,89 +656,114 @@ msgstr ""
 msgid "Sign in to another Telegram account."
 msgstr ""
 
-#: src/ui/preferences.rs:261 src/ui/window.rs:78
+#: src/ui/preferences.rs:261 src/ui/window.rs:98
 msgid "Add account"
 msgstr ""
 
-#: src/ui/window.rs:79
+#: src/ui/window.rs:99
 msgid "About AdwaGram"
 msgstr ""
 
-#: src/ui/window.rs:86
+#: src/ui/window.rs:106
 msgid "Main menu"
 msgstr ""
 
-#: src/ui/window.rs:93 src/ui/window.rs:420
+#: src/ui/window.rs:113 src/ui/window.rs:708
 msgid "No chats to show yet."
 msgstr ""
 
-#: src/ui/window.rs:104
+#: src/ui/window.rs:124
 msgid "Search by name, surname or @username..."
 msgstr ""
 
-#: src/ui/window.rs:119
+#: src/ui/window.rs:139
 msgid "Chats"
 msgstr ""
 
-#: src/ui/window.rs:124 src/ui/window.rs:287 src/ui/window.rs:493
-#: src/ui/window.rs:743
+#: src/ui/window.rs:144 src/ui/window.rs:552 src/ui/window.rs:781
+#: src/ui/window.rs:1058
 msgid "Select a chat"
 msgstr ""
 
-#: src/ui/window.rs:131
+#: src/ui/window.rs:151
 msgid "Choose a conversation from the sidebar to get started."
 msgstr ""
 
-#: src/ui/window.rs:143 src/ui/window.rs:825
+#: src/ui/window.rs:164
+msgid "Attach a file"
+msgstr ""
+
+#: src/ui/window.rs:169 src/ui/window.rs:1150
 msgid "Write a message..."
 msgstr ""
 
-#: src/ui/window.rs:149 src/ui/window.rs:824
+#: src/ui/window.rs:175 src/ui/window.rs:225 src/ui/window.rs:1149
 msgid "Send"
 msgstr ""
 
-#: src/ui/window.rs:169 src/ui/window.rs:849 src/ui/window.rs:950
+#: src/ui/window.rs:207
+msgid "Send as photo"
+msgstr ""
+
+#: src/ui/window.rs:209
+msgid "Send as document"
+msgstr ""
+
+#: src/ui/window.rs:217
+msgid "Add a caption (optional)"
+msgstr ""
+
+#: src/ui/window.rs:224 src/ui/window.rs:243 src/ui/window.rs:1195
+#: src/ui/window.rs:1297
 msgid "Cancel"
 msgstr ""
 
-#: src/ui/window.rs:249
+#: src/ui/window.rs:347
+msgid "Select a file to send"
+msgstr ""
+
+#: src/ui/window.rs:348
+msgid "Attach"
+msgstr ""
+
+#: src/ui/window.rs:508
 msgid "Conversation"
 msgstr ""
 
-#: src/ui/window.rs:422 src/ui/window.rs:860
+#: src/ui/window.rs:710 src/ui/window.rs:1206
 msgid "No conversations found."
 msgstr ""
 
-#: src/ui/window.rs:652
+#: src/ui/window.rs:957
 #, rust-format
 msgid "Replying to {sender}: {text}"
 msgstr ""
 
-#: src/ui/window.rs:666
+#: src/ui/window.rs:981
 #, rust-format
 msgid "Editing message {id}"
 msgstr ""
 
-#: src/ui/window.rs:841
+#: src/ui/window.rs:1187
 msgid "Forward to"
 msgstr ""
 
-#: src/ui/window.rs:854
+#: src/ui/window.rs:1200
 msgid "Search conversations..."
 msgstr ""
 
-#: src/ui/window.rs:943
+#: src/ui/window.rs:1290
 msgid "Delete message"
 msgstr ""
 
-#: src/ui/window.rs:955
+#: src/ui/window.rs:1302
 msgid "Choose whether to delete this message only for you or for everyone."
 msgstr ""
 
-#: src/ui/window.rs:966
+#: src/ui/window.rs:1313
 msgid "Only for me"
 msgstr ""
 
-#: src/ui/window.rs:967
+#: src/ui/window.rs:1314
 msgid "For everyone"
 msgstr ""
