@@ -7,32 +7,20 @@ use gtk4::{gio, Box as GtkBox, Button, CheckButton, Entry, Label, Orientation, P
 
 use crate::i18n::gettext;
 
-use super::composer::{reset_composer, ComposerMode, ComposerSubmission, SendMessageHandler};
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AttachmentKind {
-    Photo,
-    Video,
-    Document,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AttachmentSubmission {
-    pub path: String,
-    pub kind: AttachmentKind,
-    pub caption: String,
-}
+use super::super::composer::{reset_composer, ComposerMode, ComposerSubmission, SendMessageHandler};
+use super::detection::detect_attachment_kind;
+use super::{AttachmentKind, AttachmentSubmission};
 
 #[derive(Clone)]
-pub(super) struct AttachmentComposer {
-    pub(super) widget: GtkBox,
+pub(in crate::ui::window) struct AttachmentComposer {
+    pub(in crate::ui::window) widget: GtkBox,
     pending: Rc<RefCell<Option<AttachmentSubmission>>>,
     picture: Picture,
     filename: Label,
     caption_entry: Entry,
 }
 
-pub(super) fn build_attachment_composer(
+pub(in crate::ui::window) fn build_attachment_composer(
     composer_mode: &Rc<RefCell<ComposerMode>>,
     saved_draft: &Rc<RefCell<Option<String>>>,
     composer_context: &GtkBox,
@@ -257,7 +245,7 @@ pub(super) fn build_attachment_composer(
 }
 
 impl AttachmentComposer {
-    pub(super) fn clear(&self) {
+    pub(in crate::ui::window) fn clear(&self) {
         self.pending.borrow_mut().take();
         self.widget.set_visible(false);
         self.picture.set_filename(None::<&Path>);
@@ -266,7 +254,7 @@ impl AttachmentComposer {
         self.caption_entry.set_text("");
     }
 
-    pub(super) fn is_visible(&self) -> bool {
+    pub(in crate::ui::window) fn is_visible(&self) -> bool {
         self.widget.is_visible()
     }
 }
@@ -307,62 +295,4 @@ fn build_attachment_file_dialog() -> gtk4::FileDialog {
         .filters(&filters)
         .default_filter(&media_filter)
         .build()
-}
-
-pub(super) fn is_image_content_type(content_type: &str) -> bool {
-    gio::content_type_get_mime_type(content_type)
-        .is_some_and(|mime_type| mime_type.starts_with("image/"))
-}
-
-pub(super) fn is_video_content_type(content_type: &str) -> bool {
-    gio::content_type_get_mime_type(content_type)
-        .is_some_and(|mime_type| mime_type.starts_with("video/"))
-}
-
-pub(super) fn detect_attachment_kind(content_type: &str, path: &Path) -> AttachmentKind {
-    if is_image_content_type(content_type) {
-        return AttachmentKind::Photo;
-    }
-    if is_video_content_type(content_type) {
-        return AttachmentKind::Video;
-    }
-    match path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("mp4" | "mov" | "mkv" | "webm" | "avi" | "m4v") => AttachmentKind::Video,
-        _ => AttachmentKind::Document,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{detect_attachment_kind, is_image_content_type, AttachmentKind};
-    use std::path::Path;
-
-    #[test]
-    fn identifies_image_content_types_for_photo_uploads() {
-        assert!(is_image_content_type("image/png"));
-        assert!(is_image_content_type("image/jpeg"));
-        assert!(!is_image_content_type("application/pdf"));
-        assert!(!is_image_content_type("text/plain"));
-    }
-
-    #[test]
-    fn detects_video_and_document_attachments() {
-        assert_eq!(
-            detect_attachment_kind("video/mp4", Path::new("/tmp/clip.mp4")),
-            AttachmentKind::Video
-        );
-        assert_eq!(
-            detect_attachment_kind("application/octet-stream", Path::new("/tmp/clip.mkv")),
-            AttachmentKind::Video
-        );
-        assert_eq!(
-            detect_attachment_kind("application/pdf", Path::new("/tmp/doc.pdf")),
-            AttachmentKind::Document
-        );
-    }
 }
