@@ -9,6 +9,7 @@ use libadwaita::{
     StyleManager, SwitchRow,
 };
 
+use crate::app::accounts::load_avatar_texture;
 use crate::i18n::gettext;
 use crate::telegram::accounts::AccountManager;
 
@@ -167,7 +168,11 @@ fn populate_accounts(
             .title(&account.display_name)
             .subtitle(&subtitle)
             .build();
-        account_row.add_prefix(&Avatar::new(36, Some(&account.display_name), true));
+        let avatar = Avatar::new(36, Some(&account.display_name), true);
+        if let Some(texture) = load_avatar_texture(account.avatar_path.as_deref()) {
+            avatar.set_custom_image(Some(&texture));
+        }
+        account_row.add_prefix(&avatar);
 
         let actions = GtkBox::new(Orientation::Horizontal, 6);
         let activate_label = if is_active {

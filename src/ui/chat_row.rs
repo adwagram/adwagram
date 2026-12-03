@@ -2,6 +2,7 @@ use gtk4::prelude::*;
 use gtk4::{Align, Box as GtkBox, Label, Orientation};
 use libadwaita::Avatar;
 
+use crate::app::accounts::load_avatar_texture;
 use crate::telegram::models::ChatItem;
 
 pub struct ChatRow {
@@ -89,6 +90,8 @@ pub fn build_chat_row(chat: &ChatItem) -> ChatRow {
 impl ChatRow {
     pub fn update(&self, chat: &ChatItem) {
         self.avatar.set_text(Some(&chat.title));
+        let avatar_texture = load_avatar_texture(chat.avatar_path.as_deref());
+        self.avatar.set_custom_image(avatar_texture.as_ref());
         self.title.set_text(&chat.title);
         self.preview.set_text(&chat.last_message_preview);
         self.username

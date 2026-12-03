@@ -126,6 +126,7 @@ impl AccountManager {
             ),
             username: None,
             phone_number: None,
+            avatar_path: None,
         };
         self.store.accounts.push(profile.clone());
         if self.store.active_account_id.is_none() {
@@ -252,6 +253,27 @@ impl AccountManager {
                 Err(error)
             }
         }
+    }
+
+    pub fn update_avatar_path(
+        &mut self,
+        account_id: &str,
+        avatar_path: Option<String>,
+    ) -> Result<(), AccountManagerError> {
+        let previous_store = self.store.clone();
+        let account = self
+            .store
+            .accounts
+            .iter_mut()
+            .find(|account| account.id == account_id)
+            .ok_or_else(|| {
+                AccountManagerError(gettext_format(
+                    "Account not found: {account_id}",
+                    &[("account_id", account_id)],
+                ))
+            })?;
+        account.avatar_path = avatar_path.filter(|path| !path.trim().is_empty());
+        self.save_or_restore(previous_store)
     }
 }
 

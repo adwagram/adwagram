@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use serde_json::Value;
 
 use crate::i18n::gettext;
@@ -131,10 +133,15 @@ impl ChatItem {
 }
 
 pub(super) fn chat_avatar_path(chat: &Value) -> Option<String> {
-    chat.pointer("/photo/small/local/path")
-        .and_then(Value::as_str)
-        .filter(|path| !path.is_empty())
-        .map(str::to_owned)
+    ["/photo/small/local/path", "/photo/big/local/path"]
+        .into_iter()
+        .find_map(|pointer| {
+            chat.pointer(pointer)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|path| !path.is_empty() && Path::new(path).is_file())
+                .map(str::to_owned)
+        })
 }
 
 pub(super) fn private_user_id(chat: &Value) -> Option<i64> {

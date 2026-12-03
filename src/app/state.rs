@@ -51,6 +51,9 @@ pub(crate) struct AccountSession {
     pub(crate) connection_was_waiting: bool,
     pub(crate) logout_requested: bool,
     pub(crate) logout_completion: Option<Rc<dyn Fn()>>,
+    pub(crate) user_id: Option<i64>,
+    pub(crate) avatar_file_id: Option<i64>,
+    pub(crate) chat_avatar_file_targets: HashMap<i64, ChatAvatarTarget>,
 }
 
 #[derive(Clone)]
@@ -73,3 +76,9 @@ pub(crate) struct ApplicationState {
     pub(crate) send_on_enter: Rc<Cell<bool>>,
     pub(crate) hide_notification_content: Rc<Cell<bool>>,
 }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum ChatAvatarTarget {
+        Chat(i64),
+        User(i64),
+    }

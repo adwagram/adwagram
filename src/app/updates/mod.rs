@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 
 use crate::app::accounts::{
     account_user, account_username, complete_logout, process_connection_state, show_account_notice,
+    sync_account_menu,
 };
 use crate::app::chats::{
     main_order_value, process_open_chat_response, process_search_chats_response,
@@ -17,7 +18,7 @@ use crate::app::chats::{
 use crate::app::messaging::{
     chat_id_from_update, process_message_update, process_outbox_read_update,
 };
-use crate::app::state::ApplicationState;
+use crate::app::state::{ApplicationState, ChatAvatarTarget, THUMBNAIL_DOWNLOAD_PRIORITY};
 use crate::i18n::{gettext, gettext_format};
 
 use self::errors::process_tdlib_error;
@@ -166,35 +167,144 @@ pub(crate) fn process_update(state: &Rc<ApplicationState>, account_id: &str, upd
         process_outbox_read_update(state, account_id, &update);
     }
 
+    if matches!(update_type, Some("updateNewChat") | Some("chat")) {
+        let chat_value = if update_type == Some("chat") {
+            Some(&update)
+        } else {
+            update.get("chat")
+        };
+        if let Some(chat_val) = chat_value {
+            if let Some(chat_id) = chat_val.get("id").and_then(Value::as_i64) {
+                maybe_request_chat_avatar_download(
+                    state,
+                    account_id,
+                    ChatAvatarTarget::Chat(chat_id),
+                    chat_val.get("photo"),
+                );
+            }
+        }
+    }
+
+    if update_type == Some("updateChatPhoto") {
+        if let Some(chat_id) = update.get("chat_id").and_then(Value::as_i64) {
+            maybe_request_chat_avatar_download(
+                state,
+                account_id,
+                ChatAvatarTarget::Chat(chat_id),
+                update.get("photo"),
+            );
+        }
+    }
+
+    if update_type == Some("updateFile") {
+        if let Some(file) = update.get("file") {
+            if let Some(file_id) = file.get("id").and_then(Value::as_i64) {
+                let (is_account_avatar, chat_target) = {
+                    let sessions = state.sessions.borrow();
+                    let session = sessions.get(account_id);
+                    (
+                        session.is_some_and(|s| s.avatar_file_id == Some(file_id)),
+                        session.and_then(|s| s.chat_avatar_file_targets.get(&file_id).copied()),
+                    )
+                };
+                let is_completed = file
+                    .pointer("/local/is_downloading_completed")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let local_path = file
+                    .pointer("/local/path")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|path| !path.is_empty() && std::path::Path::new(path).is_file())
+                    .map(str::to_owned);
+
+                if is_account_avatar {
+                    if let Some(path) = local_path.as_deref() {
+                        if let Err(error) = state
+                            .manager
+                            .borrow_mut()
+                            .update_avatar_path(account_id, Some(path.to_owned()))
+                        {
+                            eprintln!("Impossibile salvare l'avatar scaricato: {error}");
+                        }
+                        if is_completed {
+                            if let Some(session) = state.sessions.borrow_mut().get_mut(account_id) {
+                                session.avatar_file_id = None;
+                            }
+                        }
+                        sync_account_menu(state);
+                    }
+                }
+
+                if let Some(target) = chat_target {
+                    if is_completed {
+                        if let Some(path) = local_path {
+                            let applied = {
+                                let mut sessions = state.sessions.borrow_mut();
+                                if let Some(session) = sessions.get_mut(account_id) {
+                                    session.requested_photo_file_ids.remove(&file_id);
+                                    session.chat_avatar_file_targets.remove(&file_id);
+                                    match target {
+                                        ChatAvatarTarget::Chat(cid) => session
+                                            .chat_store
+                                            .apply_downloaded_avatar_path(Some(cid), None, &path),
+                                        ChatAvatarTarget::User(uid) => session
+                                            .chat_store
+                                            .apply_downloaded_avatar_path(None, Some(uid), &path),
+                                    }
+                                } else {
+                                    false
+                                }
+                            };
+                            if applied && state.active_account_id.borrow().as_str() == account_id {
+                                let chats = state
+                                    .sessions
+                                    .borrow()
+                                    .get(account_id)
+                                    .map(|session| session.chat_store.ordered_chats())
+                                    .unwrap_or_default();
+                                state.main_view.set_chats(&chats);
+                                refresh_search_results(state, account_id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if update_type == Some("updateUser") {
+        if let Some(user) = update.get("user") {
+            let updated_user_id = user.get("id").and_then(Value::as_i64);
+            if let Some(user_id) = updated_user_id {
+                maybe_request_chat_avatar_download(
+                    state,
+                    account_id,
+                    ChatAvatarTarget::User(user_id),
+                    user.get("profile_photo"),
+                );
+            }
+            let is_current_account_user = updated_user_id.is_some()
+                && state
+                    .sessions
+                    .borrow()
+                    .get(account_id)
+                    .is_some_and(|session| session.user_id == updated_user_id);
+
+            if is_current_account_user {
+                sync_current_account_user(state, account_id, user);
+            }
+        }
+    }
+
     if update.get("@extra").and_then(Value::as_str) == Some("adwagram-me") {
         if let Some(account_user) = account_user(&update) {
-            let display_name = [
-                account_user
-                    .get("first_name")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
-                account_user
-                    .get("last_name")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
-            ]
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ");
-            let username = account_username(account_user);
-            let phone_number = account_user
-                .get("phone_number")
-                .and_then(Value::as_str)
-                .map(str::to_owned);
-            if let Err(error) = state.manager.borrow_mut().update_identity(
-                account_id,
-                (!display_name.is_empty()).then_some(display_name),
-                username,
-                phone_number,
-            ) {
-                eprintln!("Impossibile aggiornare il profilo account: {error}");
+            if let Some(uid) = account_user.get("id").and_then(Value::as_i64) {
+                if let Some(session) = state.sessions.borrow_mut().get_mut(account_id) {
+                    session.user_id = Some(uid);
+                }
             }
+            sync_current_account_user(state, account_id, account_user);
         }
     }
 
@@ -290,5 +400,152 @@ pub(crate) fn telegram_error_message(code: Option<i64>, message: &str) -> String
             )
         }
         None => gettext_format("Telegram error: {message}", &[("message", message)]),
+    }
+}
+
+fn sync_current_account_user(
+    state: &Rc<ApplicationState>,
+    account_id: &str,
+    account_user: &Value,
+) {
+    let display_name = [
+        account_user
+            .get("first_name")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+        account_user
+            .get("last_name")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+    ]
+    .into_iter()
+    .filter(|part| !part.is_empty())
+    .collect::<Vec<_>>()
+    .join(" ");
+    let username = account_username(account_user);
+    let phone_number = account_user
+        .get("phone_number")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+
+    let local_avatar_path = [
+        "/profile_photo/small/local/path",
+        "/profile_photo/big/local/path",
+    ]
+    .into_iter()
+    .find_map(|pointer| {
+        account_user
+            .pointer(pointer)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|path| !path.is_empty() && std::path::Path::new(path).is_file())
+            .map(str::to_owned)
+    });
+
+    let avatar_file_id = account_user
+        .pointer("/profile_photo/small/id")
+        .and_then(Value::as_i64)
+        .or_else(|| account_user.pointer("/profile_photo/big/id").and_then(Value::as_i64));
+
+    if let Err(error) = state.manager.borrow_mut().update_identity(
+        account_id,
+        (!display_name.is_empty()).then_some(display_name),
+        username,
+        phone_number,
+    ) {
+        eprintln!("Impossibile aggiornare il profilo account: {error}");
+    }
+
+    if let Some(path) = local_avatar_path {
+        if let Err(error) = state
+            .manager
+            .borrow_mut()
+            .update_avatar_path(account_id, Some(path))
+        {
+            eprintln!("Impossibile aggiornare l'avatar dell'account: {error}");
+        }
+    } else if let Some(file_id) = avatar_file_id {
+        let client = {
+            let mut sessions = state.sessions.borrow_mut();
+            if let Some(session) = sessions.get_mut(account_id) {
+                session.avatar_file_id = Some(file_id);
+                session.client.clone()
+            } else {
+                None
+            }
+        };
+        if let Some(client) = client {
+            if let Err(error) = client.send(json!({
+                "@type": "downloadFile",
+                "file_id": file_id,
+                "priority": THUMBNAIL_DOWNLOAD_PRIORITY,
+                "synchronous": false
+            })) {
+                eprintln!("Impossibile avviare il download dell'avatar: {error}");
+            }
+        }
+    } else if let Err(error) = state
+        .manager
+        .borrow_mut()
+        .update_avatar_path(account_id, None)
+    {
+        eprintln!("Impossibile azzerare l'avatar dell'account: {error}");
+    }
+
+    sync_account_menu(state);
+}
+
+fn maybe_request_chat_avatar_download(
+    state: &Rc<ApplicationState>,
+    account_id: &str,
+    target: ChatAvatarTarget,
+    photo_obj: Option<&Value>,
+) {
+    let Some(photo) = photo_obj else {
+        return;
+    };
+
+    let has_local_file = ["/small/local/path", "/big/local/path"]
+        .into_iter()
+        .any(|pointer| {
+            photo
+                .pointer(pointer)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .is_some_and(|path| !path.is_empty() && std::path::Path::new(path).is_file())
+        });
+    if has_local_file {
+        return;
+    }
+
+    let file_id = photo
+        .pointer("/small/id")
+        .and_then(Value::as_i64)
+        .or_else(|| photo.pointer("/big/id").and_then(Value::as_i64));
+    let Some(file_id) = file_id else {
+        return;
+    };
+
+    let client = {
+        let mut sessions = state.sessions.borrow_mut();
+        let Some(session) = sessions.get_mut(account_id) else {
+            return;
+        };
+        if !session.requested_photo_file_ids.insert(file_id) {
+            return;
+        }
+        session.chat_avatar_file_targets.insert(file_id, target);
+        session.client.clone()
+    };
+
+    if let Some(client) = client {
+        if let Err(error) = client.send(json!({
+            "@type": "downloadFile",
+            "file_id": file_id,
+            "priority": THUMBNAIL_DOWNLOAD_PRIORITY,
+            "synchronous": false
+        })) {
+            eprintln!("Impossibile avviare il download dell'avatar chat: {error}");
+        }
     }
 }

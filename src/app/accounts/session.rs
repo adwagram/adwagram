@@ -95,6 +95,9 @@ pub(crate) fn start_account(state: &Rc<ApplicationState>, account_id: String, sh
             connection_was_waiting: false,
             logout_requested: false,
             logout_completion: None,
+            user_id: None,
+            avatar_file_id: None,
+            chat_avatar_file_targets: HashMap::new(),
         },
     );
     if show_wizard {

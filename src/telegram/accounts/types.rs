@@ -11,6 +11,8 @@ pub struct AccountProfile {
     #[serde(default)]
     pub username: Option<String>,
     pub phone_number: Option<String>,
+    #[serde(default)]
+    pub avatar_path: Option<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]

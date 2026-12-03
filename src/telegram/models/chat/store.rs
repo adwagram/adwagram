@@ -5,7 +5,9 @@ use serde_json::{json, Value};
 use crate::i18n::gettext;
 
 use super::super::message::message_content_preview;
-use super::super::user::{apply_user_profile, normalized_username, string_value, UserProfile};
+use super::super::user::{
+    apply_user_profile, extract_avatar_path, normalized_username, string_value, UserProfile,
+};
 use super::item::{
     apply_position, count_value, integer_value, main_position, nonempty_string, ChatItem,
 };
@@ -90,7 +92,8 @@ impl ChatStore {
                 let Some(chat) = self.chat_for_update(update) else {
                     return false;
                 };
-                chat.last_message_preview = super::super::message::message_preview(update.get("last_message"));
+                chat.last_message_preview =
+                    super::super::message::message_preview(update.get("last_message"));
                 chat.last_message_id = update
                     .get("last_message")
                     .and_then(|message| message.get("id"))
@@ -159,6 +162,45 @@ impl ChatStore {
         }
 
         true
+    }
+
+    pub fn apply_downloaded_avatar_path(
+        &mut self,
+        chat_id: Option<i64>,
+        user_id: Option<i64>,
+        local_path: &str,
+    ) -> bool {
+        let mut updated = false;
+
+        if let Some(uid) = user_id {
+            if let Some(profile) = self.users.get_mut(&uid) {
+                if profile.avatar_path.as_deref() != Some(local_path) {
+                    profile.avatar_path = Some(local_path.to_owned());
+                    updated = true;
+                }
+            }
+            for chat in self
+                .chats
+                .values_mut()
+                .filter(|chat| chat.user_id == Some(uid))
+            {
+                if chat.avatar_path.as_deref() != Some(local_path) {
+                    chat.avatar_path = Some(local_path.to_owned());
+                    updated = true;
+                }
+            }
+        }
+
+        if let Some(cid) = chat_id {
+            if let Some(chat) = self.chats.get_mut(&cid) {
+                if chat.avatar_path.as_deref() != Some(local_path) {
+                    chat.avatar_path = Some(local_path.to_owned());
+                    updated = true;
+                }
+            }
+        }
+
+        updated
     }
 
     pub fn ordered_chats(&self) -> Vec<ChatItem> {
@@ -272,6 +314,7 @@ impl ChatStore {
             first_name: string_value(user.get("first_name")),
             last_name: string_value(user.get("last_name")),
             username: normalized_username(user),
+            avatar_path: extract_avatar_path(user),
         };
         self.users.insert(user_id, profile.clone());
         for chat in self
