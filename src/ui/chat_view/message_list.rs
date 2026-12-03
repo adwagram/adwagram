@@ -117,7 +117,7 @@ pub(super) fn build_message_bubble(
     text.add_css_class("message-text");
     set_message_text(&text, message);
 
-let current_message: Rc<RefCell<MessageItem>> = Rc::new(RefCell::new(message.clone()));
+    let current_message: Rc<RefCell<MessageItem>> = Rc::new(RefCell::new(message.clone()));
     let photo_widgets = build_photo_widgets();
     let video_widgets = build_video_widgets(
         &row,
@@ -209,20 +209,37 @@ pub(super) fn set_reply_reference(
         .is_some_and(|message_id| message_id > 0)
     {
         container.set_visible(false);
+        sender.set_text("");
+        text.set_text("");
+        text.set_visible(false);
         return;
     }
-    sender.set_text(
-        message
-            .reply_to_sender
-            .as_deref()
-            .unwrap_or(&gettext("Reply to message")),
-    );
+
+    let default_sender = gettext("Reply to message");
+    let sender_label = message
+        .reply_to_sender
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(default_sender.as_str());
+    sender.set_text(sender_label);
+    sender.set_visible(true);
+
     let reply_text = message
         .reply_to_text
         .as_deref()
-        .filter(|text| !text.is_empty());
-    text.set_text(reply_text.unwrap_or_default());
-    text.set_visible(reply_text.is_some());
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    match reply_text {
+        Some(value) => {
+            text.set_text(value);
+            text.set_visible(true);
+        }
+        None => {
+            text.set_text("");
+            text.set_visible(false);
+        }
+    }
     container.set_visible(true);
 }
 

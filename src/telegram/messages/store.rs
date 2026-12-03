@@ -14,7 +14,36 @@ impl MessageStore {
         self.messages.clear();
     }
 
-    pub fn upsert(&mut self, message: MessageItem) {
+    pub fn upsert(&mut self, mut message: MessageItem) {
+        if message
+            .reply_to_text
+            .as_deref()
+            .is_none_or(|text| text.trim().is_empty())
+        {
+            if let Some(reply_id) = message.reply_to_message_id.filter(|&id| id > 0) {
+                let reply_chat = message.reply_to_chat_id.unwrap_or(message.chat_id);
+                if let Some(target) = self.get(reply_chat, reply_id) {
+                    if message
+                        .reply_to_sender
+                        .as_deref()
+                        .is_none_or(|s| s.trim().is_empty())
+                        && !target.sender_name.trim().is_empty()
+                    {
+                        message.reply_to_sender = Some(target.sender_name.trim().to_owned());
+                    }
+                    let preview = target
+                        .caption
+                        .as_deref()
+                        .filter(|t| !t.trim().is_empty())
+                        .unwrap_or(&target.text)
+                        .trim();
+                    if !preview.is_empty() {
+                        message.reply_to_text = Some(preview.to_owned());
+                    }
+                }
+            }
+        }
+
         if let Some(existing) = self
             .messages
             .iter_mut()
@@ -180,14 +209,28 @@ impl MessageStore {
         text: &str,
     ) -> Vec<MessageItem> {
         let mut updated = Vec::new();
+        let trimmed_sender = sender_name.trim();
+        let trimmed_text = text.trim();
+
         for item in &mut self.messages {
             let reply_chat = item.reply_to_chat_id.unwrap_or(item.chat_id);
             if item.reply_to_message_id == Some(target_message_id) && reply_chat == target_chat_id {
-                item.reply_to_sender = Some(sender_name.to_owned());
-                if !text.trim().is_empty() {
-                    item.reply_to_text = Some(text.to_owned());
+                let mut changed = false;
+                if !trimmed_sender.is_empty()
+                    && item.reply_to_sender.as_deref() != Some(trimmed_sender)
+                {
+                    item.reply_to_sender = Some(trimmed_sender.to_owned());
+                    changed = true;
                 }
-                updated.push(item.clone());
+                if !trimmed_text.is_empty()
+                    && item.reply_to_text.as_deref() != Some(trimmed_text)
+                {
+                    item.reply_to_text = Some(trimmed_text.to_owned());
+                    changed = true;
+                }
+                if changed {
+                    updated.push(item.clone());
+                }
             }
         }
         updated

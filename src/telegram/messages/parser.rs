@@ -112,13 +112,32 @@ impl MessageItem {
         };
 
         let reply_to_message_id = raw
-            .pointer("/reply_to/message_id")
+            .get("reply_to_message_id")
             .and_then(Value::as_i64)
+            .or_else(|| raw.pointer("/reply_to/message_id").and_then(Value::as_i64))
+            .or_else(|| {
+                raw.pointer("/reply_to/reply_to_message_id")
+                    .and_then(Value::as_i64)
+            })
             .filter(|&mid| mid > 0);
+
         let reply_to_chat_id = raw
-            .pointer("/reply_to/chat_id")
+            .get("reply_to_chat_id")
             .and_then(Value::as_i64)
-            .filter(|&cid| cid != 0);
+            .or_else(|| raw.pointer("/reply_to/chat_id").and_then(Value::as_i64))
+            .filter(|&cid| cid != 0)
+            .or_else(|| reply_to_message_id.map(|_| chat_id));
+
+        let reply_to_text = non_empty_trimmed_str(raw.pointer("/reply_to/quote/text/text"))
+            .or_else(|| non_empty_trimmed_str(raw.pointer("/reply_to/quote_text/text")));
+
+        let reply_to_sender_id = raw
+            .pointer("/reply_to/origin/sender_user_id")
+            .and_then(Value::as_i64);
+        let reply_to_sender = reply_to_sender_id
+            .and_then(|uid| user_names.get(&uid))
+            .cloned()
+            .or_else(|| non_empty_trimmed_str(raw.pointer("/reply_to/origin/sender_name")));
 
         let content = raw.get("content")?;
         let mut item = Self {
@@ -137,8 +156,8 @@ impl MessageItem {
             service_user_ids: Vec::new(),
             reply_to_message_id,
             reply_to_chat_id,
-            reply_to_sender: None,
-            reply_to_text: None,
+            reply_to_sender,
+            reply_to_text,
             photo: None,
             video: None,
         };

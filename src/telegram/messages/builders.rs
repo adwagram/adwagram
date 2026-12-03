@@ -1,12 +1,9 @@
 use serde_json::{json, Value};
 
-pub(crate) fn build_reply_to_payload(reply_to_message_id: Option<i64>) -> Option<Value> {
-    reply_to_message_id.filter(|&id| id > 0).map(|message_id| {
-        json!({
-            "@type": "inputMessageReplyToMessage",
-            "message_id": message_id
-        })
-    })
+fn attach_reply_to_message_id(payload: &mut Value, reply_to_message_id: Option<i64>) {
+    if let Some(message_id) = reply_to_message_id.filter(|&id| id > 0) {
+        payload["reply_to_message_id"] = json!(message_id);
+    }
 }
 
 pub(crate) fn build_text_message_payload(
@@ -26,9 +23,7 @@ pub(crate) fn build_text_message_payload(
             }
         }
     });
-    if let Some(reply_to) = build_reply_to_payload(reply_to_message_id) {
-        payload["reply_to"] = reply_to;
-    }
+    attach_reply_to_message_id(&mut payload, reply_to_message_id);
     if let Some(extra) = extra {
         payload["@extra"] = json!(extra);
     }
@@ -57,9 +52,7 @@ pub(crate) fn build_photo_message_payload(
             }
         }
     });
-    if let Some(reply_to) = build_reply_to_payload(reply_to_message_id) {
-        payload["reply_to"] = reply_to;
-    }
+    attach_reply_to_message_id(&mut payload, reply_to_message_id);
     if let Some(extra) = extra {
         payload["@extra"] = json!(extra);
     }

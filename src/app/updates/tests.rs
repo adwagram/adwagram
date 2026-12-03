@@ -29,6 +29,7 @@ fn builds_normal_reply_and_edit_requests_with_the_expected_tdlib_shapes() {
         },
     );
     assert_eq!(normal["@type"], "sendMessage");
+    assert!(normal.get("reply_to_message_id").is_none());
     assert!(normal.get("reply_to").is_none());
     assert_eq!(
         normal.pointer("/input_message_content/text/text"),
@@ -43,13 +44,8 @@ fn builds_normal_reply_and_edit_requests_with_the_expected_tdlib_shapes() {
             attachment: None,
         },
     );
-    assert_eq!(
-        reply.get("reply_to"),
-        Some(&json!({
-            "@type": "inputMessageReplyToMessage",
-            "message_id": 42
-        }))
-    );
+    assert_eq!(reply.get("reply_to_message_id"), Some(&json!(42)));
+    assert!(reply.get("reply_to").is_none());
 
     let mut photo = build_message_request(
         7,
@@ -84,7 +80,8 @@ fn builds_normal_reply_and_edit_requests_with_the_expected_tdlib_shapes() {
         photo.pointer("/input_message_content/caption/text"),
         Some(&json!("caption"))
     );
-    assert_eq!(photo.pointer("/reply_to/message_id"), Some(&json!(42)));
+    assert_eq!(photo.get("reply_to_message_id"), Some(&json!(42)));
+    assert!(photo.get("reply_to").is_none());
 
     let document = build_message_request(
         7,

@@ -12,13 +12,19 @@ use crate::app::state::{ApplicationState, ReplyPreview};
 use crate::i18n::gettext_format;
 use crate::telegram::attachments::photo_output_path;
 use crate::telegram::messages::{
-    build_edit_message_text_payload, build_photo_message_payload, build_reply_to_payload,
-    build_text_message_payload, MessageStatus,
+    build_edit_message_text_payload, build_photo_message_payload, build_text_message_payload,
+    MessageStatus,
 };
 use crate::ui::window::{AttachmentKind, ComposerMode, ComposerSubmission};
 
 use super::photo_send::spawn_prepared_photo_send;
 use super::prepare::prepare_message;
+
+fn attach_reply_to_message_id(request: &mut Value, reply_to_message_id: Option<i64>) {
+    if let Some(message_id) = reply_to_message_id.filter(|&id| id > 0) {
+        request["reply_to_message_id"] = json!(message_id);
+    }
+}
 
 pub(crate) fn send_message(state: &Rc<ApplicationState>, submission: &ComposerSubmission) -> bool {
     if submission.attachment.is_some() && matches!(submission.mode, ComposerMode::Edit(_)) {
@@ -104,6 +110,12 @@ pub(crate) fn send_message(state: &Rc<ApplicationState>, submission: &ComposerSu
         (client, request, pending_reply_extra, photo_extra)
     };
 
+    eprintln!(
+        "Sending message ({account_id}): mode={:?}, reply_to_message_id={:?}",
+        submission.mode,
+        request.get("reply_to_message_id")
+    );
+
     if let Some(destination) = photo_destination {
         let Some(attachment) = submission.attachment.as_ref() else {
             remove_pending_photo_send(
@@ -187,9 +199,7 @@ pub(crate) fn build_message_request(chat_id: i64, submission: &ComposerSubmissio
                             "supports_streaming": true
                         }
                     });
-                    if let Some(reply_to) = build_reply_to_payload(reply_to_message_id) {
-                        request["reply_to"] = reply_to;
-                    }
+                    attach_reply_to_message_id(&mut request, reply_to_message_id);
                     request
                 }
                 AttachmentKind::Document => {
@@ -202,9 +212,7 @@ pub(crate) fn build_message_request(chat_id: i64, submission: &ComposerSubmissio
                             "caption": caption
                         }
                     });
-                    if let Some(reply_to) = build_reply_to_payload(reply_to_message_id) {
-                        request["reply_to"] = reply_to;
-                    }
+                    attach_reply_to_message_id(&mut request, reply_to_message_id);
                     request
                 }
             }
@@ -228,6 +236,12 @@ pub(crate) fn process_message_send_succeeded(
         return;
     };
     let new_id = message.get("id").and_then(Value::as_i64);
+    eprintln!(
+        "TDLib send succeeded ({account_id}): chat={chat_id}, old_id={old_id}, new_id={:?}, reply_to_message_id={:?}, reply_to={:?}",
+        new_id,
+        message.get("reply_to_message_id"),
+        message.get("reply_to")
+    );
     let mut ids = vec![old_id];
     if let Some(new_id) = new_id {
         ids.push(new_id);
@@ -241,9 +255,26 @@ pub(crate) fn process_message_send_succeeded(
         if session.open_chat_id != Some(chat_id) {
             return;
         }
-        let Some((message, requested_users)) = prepare_message(session, message) else {
+        let extra = update
+            .get("@extra")
+            .and_then(Value::as_str)
+            .or_else(|| message.get("@extra").and_then(Value::as_str));
+        let pending_preview = extra.and_then(|key| session.pending_reply_sends.remove(key));
+
+        let Some((mut message, requested_users)) = prepare_message(session, message) else {
             return;
         };
+        if let Some(preview) = pending_preview {
+            message.reply_to_message_id = message
+                .reply_to_message_id
+                .or(Some(preview.target_message_id));
+            message.reply_to_chat_id = message.reply_to_chat_id.or(Some(preview.target_chat_id));
+            message.reply_to_sender = message.reply_to_sender.or(preview.sender_name);
+            message.reply_to_text = message
+                .reply_to_text
+                .filter(|t| !t.trim().is_empty())
+                .or(preview.text);
+        }
         session.message_store.replace(chat_id, old_id, message);
         (requested_users, session.message_store.ordered())
     };

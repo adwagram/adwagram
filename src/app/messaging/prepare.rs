@@ -64,6 +64,36 @@ pub(crate) fn prepare_message(
             message.text.chars().count()
         );
     }
+
+    if message
+        .reply_to_text
+        .as_deref()
+        .is_none_or(|text| text.trim().is_empty())
+    {
+        if let Some(reply_id) = message.reply_to_message_id.filter(|&id| id > 0) {
+            let reply_chat = message.reply_to_chat_id.unwrap_or(chat_id);
+            if let Some(target) = session.message_store.get(reply_chat, reply_id) {
+                if message
+                    .reply_to_sender
+                    .as_deref()
+                    .is_none_or(|s| s.trim().is_empty())
+                    && !target.sender_name.trim().is_empty()
+                {
+                    message.reply_to_sender = Some(target.sender_name.trim().to_owned());
+                }
+                let preview = target
+                    .caption
+                    .as_deref()
+                    .filter(|t| !t.trim().is_empty())
+                    .unwrap_or(&target.text)
+                    .trim();
+                if !preview.is_empty() {
+                    message.reply_to_text = Some(preview.to_owned());
+                }
+            }
+        }
+    }
+
     let last_read_outbox_message_id = session
         .chat_store
         .last_read_outbox_message_id(chat_id)

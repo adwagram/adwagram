@@ -10,6 +10,10 @@ use crate::app::replies::request_missing_reply_messages;
 use crate::app::state::ApplicationState;
 use crate::i18n::gettext;
 
+const INITIAL_HISTORY_LIMIT: i64 = 20;
+const OLDER_HISTORY_LIMIT: i64 = 35;
+const INITIAL_HISTORY_RETRY_DELAY_MS: u64 = 100;
+
 pub(crate) fn request_older_history(state: &Rc<ApplicationState>) {
     let account_id = state.active_account_id.borrow().clone();
     let chat_id = state
@@ -56,7 +60,11 @@ pub(crate) fn request_chat_history(
             session.history_generation,
             request_id,
             from_message_id,
-            if older_page { 40 } else { 50 },
+            if older_page {
+                OLDER_HISTORY_LIMIT
+            } else {
+                INITIAL_HISTORY_LIMIT
+            },
         ))
     };
     let Some((Some(client), generation, request_id, from_message_id, limit)) = request else {
@@ -120,7 +128,11 @@ pub(crate) fn process_history_response(state: &Rc<ApplicationState>, account_id:
             return;
         }
         let prepend = session.history_request_is_older;
-        let requested_limit = if prepend { 40 } else { 50 };
+        let requested_limit = if prepend {
+            OLDER_HISTORY_LIMIT as usize
+        } else {
+            INITIAL_HISTORY_LIMIT as usize
+        };
         let retry_initial = should_retry_initial_history(
             prepend,
             raw_messages.len(),
@@ -158,14 +170,23 @@ pub(crate) fn process_history_response(state: &Rc<ApplicationState>, account_id:
             retry_initial,
         )
     };
-    request_sender_users(state, account_id, requested_users);
-    request_missing_reply_messages(state, account_id, &messages);
     if state.active_account_id.borrow().as_str() == account_id {
         state
             .main_view
             .set_history_messages(chat_id, &messages, prepend);
-        request_photo_downloads(state, account_id, &messages);
-        request_video_downloads(state, account_id, &messages);
+
+        let weak_state = Rc::downgrade(state);
+        let account_id_follow_up = account_id.to_owned();
+        let messages_follow_up = messages.clone();
+        glib::idle_add_local_once(move || {
+            let Some(state) = weak_state.upgrade() else {
+                return;
+            };
+            request_sender_users(&state, &account_id_follow_up, requested_users);
+            request_missing_reply_messages(&state, &account_id_follow_up, &messages_follow_up);
+            request_photo_downloads(&state, &account_id_follow_up, &messages_follow_up);
+            request_video_downloads(&state, &account_id_follow_up, &messages_follow_up);
+        });
     }
     mark_messages_viewed(state, account_id, chat_id, message_ids);
     if retry_initial {
@@ -174,23 +195,26 @@ pub(crate) fn process_history_response(state: &Rc<ApplicationState>, account_id:
         );
         let weak_state = Rc::downgrade(state);
         let account_id = account_id.to_owned();
-        glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
-            let Some(state) = weak_state.upgrade() else {
-                return;
-            };
-            let is_current_chat = state
-                .sessions
-                .borrow()
-                .get(&account_id)
-                .is_some_and(|session| {
-                    session.open_chat_id == Some(chat_id)
-                        && session.history_generation == generation
-                        && session.initial_history_retry_attempted
-                });
-            if is_current_chat {
-                request_chat_history(&state, &account_id, chat_id, false);
-            }
-        });
+        glib::timeout_add_local_once(
+            std::time::Duration::from_millis(INITIAL_HISTORY_RETRY_DELAY_MS),
+            move || {
+                let Some(state) = weak_state.upgrade() else {
+                    return;
+                };
+                let is_current_chat = state
+                    .sessions
+                    .borrow()
+                    .get(&account_id)
+                    .is_some_and(|session| {
+                        session.open_chat_id == Some(chat_id)
+                            && session.history_generation == generation
+                            && session.initial_history_retry_attempted
+                    });
+                if is_current_chat {
+                    request_chat_history(&state, &account_id, chat_id, false);
+                }
+            },
+        );
     }
 }
 
@@ -261,4 +285,3 @@ pub(crate) fn mark_messages_viewed(
         }
     }
 }
-
