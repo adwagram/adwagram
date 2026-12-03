@@ -4,7 +4,7 @@ use serde_json::json;
 
 use crate::app::state::{ApplicationState, THUMBNAIL_DOWNLOAD_PRIORITY};
 use crate::i18n::gettext;
-use crate::telegram::messages::MessageItem;
+use crate::telegram::messages::{build_delete_messages_payload, MessageItem};
 use crate::ui::chat_view::MessageAction;
 
 pub(crate) fn handle_message_action(
@@ -30,12 +30,13 @@ pub(crate) fn handle_message_action(
             }
         }
         MessageAction::DeleteFor(revoke) => {
-            if let Err(error) = client.send(json!({
-                "@type": "deleteMessages",
-                "chat_id": message.chat_id,
-                "message_ids": [message.id],
-                "revoke": revoke
-            })) {
+            let payload = build_delete_messages_payload(
+                message.chat_id,
+                &[message.id],
+                revoke,
+                None,
+            );
+            if let Err(error) = client.send(payload) {
                 eprintln!("Impossibile eliminare il messaggio: {error}");
                 state
                     .main_view

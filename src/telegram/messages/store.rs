@@ -1,0 +1,195 @@
+use std::collections::HashMap;
+
+use serde_json::Value;
+
+use super::parser::{format_service_text, MessageItem, MessageStatus};
+
+#[derive(Default)]
+pub struct MessageStore {
+    messages: Vec<MessageItem>,
+}
+
+impl MessageStore {
+    pub fn clear(&mut self) {
+        self.messages.clear();
+    }
+
+    pub fn upsert(&mut self, message: MessageItem) {
+        if let Some(existing) = self
+            .messages
+            .iter_mut()
+            .find(|item| item.chat_id == message.chat_id && item.id == message.id)
+        {
+            *existing = message;
+        } else {
+            self.messages.push(message);
+        }
+        self.messages.sort_by_key(|item| item.id);
+    }
+
+    pub fn replace(&mut self, chat_id: i64, old_id: i64, message: MessageItem) {
+        self.messages
+            .retain(|item| !(item.chat_id == chat_id && item.id == old_id));
+        self.upsert(message);
+    }
+
+    pub fn remove(&mut self, chat_id: i64, message_ids: &[i64]) {
+        self.messages
+            .retain(|item| !(item.chat_id == chat_id && message_ids.contains(&item.id)));
+    }
+
+    pub fn mark_failed(&mut self, chat_id: i64, message_id: i64) {
+        for item in &mut self.messages {
+            if item.chat_id == chat_id && item.id == message_id {
+                item.status = MessageStatus::Failed;
+            }
+        }
+    }
+
+    pub fn mark_read_through(&mut self, chat_id: i64, last_read_message_id: i64) -> Vec<MessageItem> {
+        let mut changed = Vec::new();
+        for item in &mut self.messages {
+            if item.chat_id == chat_id
+                && item.is_outgoing
+                && item.id <= last_read_message_id
+                && item.status != MessageStatus::Read
+            {
+                item.status = MessageStatus::Read;
+                changed.push(item.clone());
+            }
+        }
+        changed
+    }
+
+    pub fn get(&self, chat_id: i64, message_id: i64) -> Option<&MessageItem> {
+        self.messages
+            .iter()
+            .find(|item| item.chat_id == chat_id && item.id == message_id)
+    }
+
+    pub fn ordered(&self) -> Vec<MessageItem> {
+        let mut sorted = self.messages.clone();
+        sorted.sort_by_key(|item| item.id);
+        sorted
+    }
+
+    pub fn update_sender_name(&mut self, user_id: i64, name: &str) {
+        for item in &mut self.messages {
+            if item.sender_user_id == Some(user_id) {
+                item.sender_name = name.to_owned();
+            }
+        }
+    }
+
+    pub fn refresh_service_messages_for_user(
+        &mut self,
+        user_id: i64,
+        user_names: &HashMap<i64, String>,
+    ) -> Vec<MessageItem> {
+        let mut changed = Vec::new();
+        for item in &mut self.messages {
+            if item.service_action.is_some() && item.service_user_ids.contains(&user_id) {
+                let updated_text =
+                    format_service_text("messageChat", &item.service_user_ids, user_names);
+                item.service_action = Some(updated_text.clone());
+                item.text = updated_text;
+                changed.push(item.clone());
+            }
+        }
+        changed
+    }
+
+    pub fn update_content_with_user_names(
+        &mut self,
+        chat_id: i64,
+        message_id: i64,
+        content: &Value,
+        user_names: &HashMap<i64, String>,
+    ) -> Option<MessageItem> {
+        let item = self
+            .messages
+            .iter_mut()
+            .find(|item| item.chat_id == chat_id && item.id == message_id)?;
+        item.apply_content(content, user_names);
+        item.is_edited = true;
+        Some(item.clone())
+    }
+
+    pub fn update_photo_file(&mut self, file_id: i64, path: &str) -> Vec<MessageItem> {
+        let mut updated = Vec::new();
+        for item in &mut self.messages {
+            if let Some(photo) = item.photo.as_mut() {
+                if photo.file_id == file_id {
+                    photo.local_path = Some(path.to_owned());
+                    photo.is_downloading_completed = true;
+                    updated.push(item.clone());
+                }
+            }
+        }
+        updated
+    }
+
+    pub fn update_video_file(
+        &mut self,
+        file_id: i64,
+        path: &str,
+        completed: bool,
+    ) -> Vec<MessageItem> {
+        let is_downloading_active = !completed;
+        self.update_video_download_state(file_id, Some(path), is_downloading_active, completed)
+    }
+
+    pub fn update_video_download_state(
+        &mut self,
+        file_id: i64,
+        path: Option<&str>,
+        is_downloading_active: bool,
+        completed: bool,
+    ) -> Vec<MessageItem> {
+        let mut updated = Vec::new();
+        for item in &mut self.messages {
+            if let Some(video) = item.video.as_mut() {
+                let mut touched = false;
+                if video.thumbnail_file_id == Some(file_id) {
+                    if let Some(path) = path.map(str::trim).filter(|p| !p.is_empty()) {
+                        video.thumbnail_path = Some(path.to_owned());
+                        touched = true;
+                    }
+                }
+                if video.file_id == file_id {
+                    if let Some(path) = path.map(str::trim).filter(|p| !p.is_empty()) {
+                        video.local_path = Some(path.to_owned());
+                    }
+                    video.is_downloading_active = !completed && is_downloading_active;
+                    video.is_downloading_completed = completed;
+                    touched = true;
+                }
+                if touched {
+                    updated.push(item.clone());
+                }
+            }
+        }
+        updated
+    }
+
+    pub fn update_reply_references(
+        &mut self,
+        target_chat_id: i64,
+        target_message_id: i64,
+        sender_name: &str,
+        text: &str,
+    ) -> Vec<MessageItem> {
+        let mut updated = Vec::new();
+        for item in &mut self.messages {
+            let reply_chat = item.reply_to_chat_id.unwrap_or(item.chat_id);
+            if item.reply_to_message_id == Some(target_message_id) && reply_chat == target_chat_id {
+                item.reply_to_sender = Some(sender_name.to_owned());
+                if !text.trim().is_empty() {
+                    item.reply_to_text = Some(text.to_owned());
+                }
+                updated.push(item.clone());
+            }
+        }
+        updated
+    }
+}

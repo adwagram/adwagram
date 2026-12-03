@@ -9,9 +9,12 @@ use crate::app::media::{
 };
 use crate::app::replies::request_missing_reply_messages;
 use crate::app::state::{ApplicationState, ReplyPreview};
-use crate::i18n::{gettext_format};
+use crate::i18n::gettext_format;
 use crate::telegram::attachments::photo_output_path;
-use crate::telegram::messages::{MessageStatus};
+use crate::telegram::messages::{
+    build_edit_message_text_payload, build_photo_message_payload, build_reply_to_payload,
+    build_text_message_payload, MessageStatus,
+};
 use crate::ui::window::{AttachmentKind, ComposerMode, ComposerSubmission};
 
 use super::photo_send::spawn_prepared_photo_send;
@@ -147,70 +150,66 @@ pub(crate) fn send_message(state: &Rc<ApplicationState>, submission: &ComposerSu
 }
 
 pub(crate) fn build_message_request(chat_id: i64, submission: &ComposerSubmission) -> Value {
-    match submission.mode {
-        ComposerMode::Edit(message_id) => json!({
-            "@type": "editMessageText",
-            "chat_id": chat_id,
-            "message_id": message_id,
-            "input_message_content": {
-                "@type": "inputMessageText",
-                "text": {
-                    "@type": "formattedText",
-                    "text": submission.text.clone()
-                }
-            }
-        }),
-        mode => {
-            let input_message_content = match submission.attachment.as_ref() {
-                Some(attachment) => {
-                    let input_file = json!({
-                        "@type": "inputFileLocal",
-                        "path": attachment.path
-                    });
-                    let caption = json!({
-                        "@type": "formattedText",
-                        "text": attachment.caption
-                    });
-                    match attachment.kind {
-                        AttachmentKind::Photo => json!({
-                            "@type": "inputMessagePhoto",
-                            "photo": input_file,
-                            "caption": caption
-                        }),
-                        AttachmentKind::Video => json!({
+    let reply_to_message_id = match submission.mode {
+        ComposerMode::Edit(message_id) => {
+            return build_edit_message_text_payload(chat_id, message_id, &submission.text, None);
+        }
+        ComposerMode::Reply(message_id) => Some(message_id),
+        _ => None,
+    };
+
+    match submission.attachment.as_ref() {
+        Some(attachment) => {
+            let input_file = json!({
+                "@type": "inputFileLocal",
+                "path": attachment.path
+            });
+            let caption = json!({
+                "@type": "formattedText",
+                "text": attachment.caption
+            });
+            match attachment.kind {
+                AttachmentKind::Photo => build_photo_message_payload(
+                    chat_id,
+                    &attachment.path,
+                    &attachment.caption,
+                    reply_to_message_id,
+                    None,
+                ),
+                AttachmentKind::Video => {
+                    let mut request = json!({
+                        "@type": "sendMessage",
+                        "chat_id": chat_id,
+                        "input_message_content": {
                             "@type": "inputMessageVideo",
                             "video": input_file,
                             "caption": caption,
                             "supports_streaming": true
-                        }),
-                        AttachmentKind::Document => json!({
+                        }
+                    });
+                    if let Some(reply_to) = build_reply_to_payload(reply_to_message_id) {
+                        request["reply_to"] = reply_to;
+                    }
+                    request
+                }
+                AttachmentKind::Document => {
+                    let mut request = json!({
+                        "@type": "sendMessage",
+                        "chat_id": chat_id,
+                        "input_message_content": {
                             "@type": "inputMessageDocument",
                             "document": input_file,
                             "caption": caption
-                        }),
+                        }
+                    });
+                    if let Some(reply_to) = build_reply_to_payload(reply_to_message_id) {
+                        request["reply_to"] = reply_to;
                     }
+                    request
                 }
-                None => json!({
-                    "@type": "inputMessageText",
-                    "text": {
-                        "@type": "formattedText",
-                        "text": submission.text.clone()
-                    }
-                }),
-            };
-            let mut request = json!({
-                "@type": "sendMessage",
-                "chat_id": chat_id,
-                "input_message_content": input_message_content
-            });
-            if let ComposerMode::Reply(message_id) = mode {
-                request["reply_to"] = json!({
-                    "@type": "inputMessageReplyToMessage",
-                    "message_id": message_id
-                });
             }
-            request
         }
+        None => build_text_message_payload(chat_id, &submission.text, reply_to_message_id, None),
     }
 }
 
