@@ -12,6 +12,35 @@ use crate::i18n::{gettext, gettext_format};
 use crate::telegram::messages::MessageStore;
 use crate::telegram::models::ChatStore;
 use crate::ui::login_wizard::LoginWizard;
+use crate::ui::window::AccountMenuItem;
+
+pub(crate) fn sync_account_menu(state: &Rc<ApplicationState>) {
+    let active_id = state.active_account_id.borrow().clone();
+    let items: Vec<AccountMenuItem> = {
+        let manager = state.manager.borrow();
+        let sessions = state.sessions.borrow();
+        manager
+            .profiles()
+            .iter()
+            .map(|profile| {
+                let is_logging_out = sessions
+                    .get(&profile.id)
+                    .is_some_and(|session| session.logout_requested);
+                let label = if is_logging_out {
+                    format!("{} ({})", profile.id, gettext("Disconnecting…"))
+                } else {
+                    profile.id.clone()
+                };
+                AccountMenuItem {
+                    id: profile.id.clone(),
+                    label,
+                    is_active: profile.id == active_id,
+                }
+            })
+            .collect()
+    };
+    state.main_view.set_accounts(&items);
+}
 
 pub(crate) fn start_account(state: &Rc<ApplicationState>, account_id: String, show_wizard: bool) {
     if let Some(session) = state.sessions.borrow_mut().get_mut(&account_id) {
@@ -193,6 +222,7 @@ pub(crate) fn cancel_logout(state: &Rc<ApplicationState>, account_id: &str) {
     if let Some(completion) = completion {
         completion();
     }
+    sync_account_menu(state);
 }
 
 pub(crate) fn account_user(update: &Value) -> Option<&Value> {
@@ -230,6 +260,7 @@ pub(crate) fn add_account(state: &Rc<ApplicationState>) {
     if let Some(session) = state.sessions.borrow().get(&profile.id) {
         state.window.set_content(Some(&session.wizard.widget));
     }
+    sync_account_menu(state);
 }
 
 pub(crate) fn activate_account(state: &Rc<ApplicationState>, account_id: &str) {
@@ -246,6 +277,7 @@ pub(crate) fn activate_account(state: &Rc<ApplicationState>, account_id: &str) {
         state
             .main_view
             .show_toast(&gettext("This account is currently disconnecting."));
+        sync_account_menu(state);
         return;
     }
     if let Err(error) = state.manager.borrow_mut().set_active(account_id) {
@@ -268,6 +300,7 @@ pub(crate) fn activate_account(state: &Rc<ApplicationState>, account_id: &str) {
         request_account_chat_list(&client);
     }
     show_account(state, account_id);
+    sync_account_menu(state);
 }
 
 pub(crate) fn disconnect_account(
@@ -309,6 +342,7 @@ pub(crate) fn disconnect_account(
     } else {
         return false;
     }
+    sync_account_menu(state);
     show_account_notice(state, account_id, &gettext("Disconnecting from Telegram…"));
     true
 }
@@ -338,6 +372,7 @@ pub(crate) fn complete_logout(state: &Rc<ApplicationState>, account_id: &str) {
                 start_account(state, account_id.to_owned(), true);
                 show_account(state, account_id);
             }
+            sync_account_menu(state);
             return;
         }
     }
@@ -351,6 +386,7 @@ pub(crate) fn complete_logout(state: &Rc<ApplicationState>, account_id: &str) {
         if let Some(completion) = completion {
             completion();
         }
+        sync_account_menu(state);
         return;
     }
 
@@ -405,6 +441,7 @@ pub(crate) fn complete_logout(state: &Rc<ApplicationState>, account_id: &str) {
     if let Some(completion) = completion {
         completion();
     }
+    sync_account_menu(state);
 }
 
 pub(crate) fn cancel_login_wizard(state: &Rc<ApplicationState>, account_id: &str) {
@@ -417,6 +454,7 @@ pub(crate) fn cancel_login_wizard(state: &Rc<ApplicationState>, account_id: &str
     }
     let active_account_id = state.active_account_id.borrow().clone();
     show_account(state, &active_account_id);
+    sync_account_menu(state);
 }
 
 pub(crate) fn show_account(state: &Rc<ApplicationState>, account_id: &str) {
@@ -444,5 +482,5 @@ pub(crate) fn show_account(state: &Rc<ApplicationState>, account_id: &str) {
     } else {
         state.window.set_content(Some(&session.2));
     }
+    sync_account_menu(state);
 }
-

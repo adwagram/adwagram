@@ -112,6 +112,23 @@ pub(crate) fn register_actions(
     });
     app.add_action(&open_chat);
 
+    let switch_account = gio::SimpleAction::new("switch-account", Some(&String::static_variant_type()));
+    let state_for_switch = state_slot.clone();
+    switch_account.connect_activate(move |_, parameter| {
+        let Some(account_id) = parameter.and_then(|param| param.get::<String>()) else {
+            eprintln!("app.switch-account received an invalid account_id target");
+            return;
+        };
+        let Some(state_slot) = state_for_switch.upgrade() else {
+            return;
+        };
+        let Some(state) = state_slot.borrow().as_ref().cloned() else {
+            return;
+        };
+        activate_account(&state, &account_id);
+    });
+    app.add_action(&switch_account);
+
     let add_account_action = gio::SimpleAction::new("add-account", None);
     let state_for_add = state_slot.clone();
     add_account_action.connect_activate(move |_, _| {
