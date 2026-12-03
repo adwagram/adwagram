@@ -110,12 +110,6 @@ pub(crate) fn send_message(state: &Rc<ApplicationState>, submission: &ComposerSu
         (client, request, pending_reply_extra, photo_extra)
     };
 
-    eprintln!(
-        "Sending message ({account_id}): mode={:?}, reply_to_message_id={:?}",
-        submission.mode,
-        request.get("reply_to_message_id")
-    );
-
     if let Some(destination) = photo_destination {
         let Some(attachment) = submission.attachment.as_ref() else {
             remove_pending_photo_send(
@@ -236,12 +230,6 @@ pub(crate) fn process_message_send_succeeded(
         return;
     };
     let new_id = message.get("id").and_then(Value::as_i64);
-    eprintln!(
-        "TDLib send succeeded ({account_id}): chat={chat_id}, old_id={old_id}, new_id={:?}, reply_to_message_id={:?}, reply_to={:?}",
-        new_id,
-        message.get("reply_to_message_id"),
-        message.get("reply_to")
-    );
     let mut ids = vec![old_id];
     if let Some(new_id) = new_id {
         ids.push(new_id);
