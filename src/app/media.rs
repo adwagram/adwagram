@@ -10,7 +10,11 @@ use crate::app::replies::request_missing_reply_messages;
 use crate::app::state::{ApplicationState, THUMBNAIL_DOWNLOAD_PRIORITY, VIDEO_DOWNLOAD_PRIORITY};
 use crate::telegram::messages::MessageItem;
 
-pub(crate) fn process_photo_send_response(state: &Rc<ApplicationState>, account_id: &str, update: &Value) {
+pub(crate) fn process_photo_send_response(
+    state: &Rc<ApplicationState>,
+    account_id: &str,
+    update: &Value,
+) {
     let Some(extra) = update.get("@extra").and_then(Value::as_str) else {
         return;
     };
@@ -28,10 +32,30 @@ pub(crate) fn process_photo_send_response(state: &Rc<ApplicationState>, account_
         let Some(path) = session.pending_photo_paths_by_extra.remove(extra) else {
             return;
         };
+        let staged_path_str = path.to_str().map(str::to_owned);
+        let staged_exists = path.exists();
         session.photo_paths_by_message_id.insert(message_id, path);
-        let Some((sent_message, requested_users)) = prepare_message(session, update) else {
+        let Some((mut sent_message, requested_users)) = prepare_message(session, update) else {
             return;
         };
+        if let Some(photo) = sent_message.photo.as_mut() {
+            let resolved_path = photo
+                .local_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|p| !p.is_empty() && Path::new(p).exists())
+                .map(str::to_owned)
+                .or_else(|| staged_exists.then_some(staged_path_str).flatten());
+            if let Some(valid_path) = resolved_path {
+                photo.local_path = Some(valid_path.clone());
+                photo.is_downloading_completed = true;
+                if photo.file_id > 0 {
+                    session
+                        .downloaded_photo_paths
+                        .insert(photo.file_id, valid_path);
+                }
+            }
+        }
         session.message_store.upsert(sent_message);
         (
             session.message_store.ordered(),
@@ -123,6 +147,7 @@ pub(crate) fn request_photo_downloads(
             .filter_map(|message| message.photo.as_ref())
             .filter(|photo| !photo.is_downloading_completed)
             .map(|photo| photo.file_id)
+            .filter(|&file_id| file_id > 0)
             .filter(|file_id| session.requested_photo_file_ids.insert(*file_id))
             .collect::<Vec<_>>();
         (client, file_ids)
@@ -151,7 +176,8 @@ pub(crate) fn process_photo_file(state: &Rc<ApplicationState>, account_id: &str,
         file.get("id").and_then(Value::as_i64),
         file.pointer("/local/path")
             .and_then(Value::as_str)
-            .filter(|path| !path.trim().is_empty()),
+            .map(str::trim)
+            .filter(|path| !path.is_empty()),
     ) else {
         return;
     };
@@ -162,8 +188,11 @@ pub(crate) fn process_photo_file(state: &Rc<ApplicationState>, account_id: &str,
     {
         return;
     }
+    if !Path::new(path).exists() {
+        return;
+    }
 
-    let updated_messages = {
+    let (updated_messages, old_staged_paths) = {
         let mut sessions = state.sessions.borrow_mut();
         let Some(session) = sessions.get_mut(account_id) else {
             return;
@@ -172,13 +201,21 @@ pub(crate) fn process_photo_file(state: &Rc<ApplicationState>, account_id: &str,
             .downloaded_photo_paths
             .insert(file_id, path.to_owned());
         session.requested_photo_file_ids.remove(&file_id);
-        session.message_store.update_photo_file(file_id, path)
+        let updated = session.message_store.update_photo_file(file_id, path);
+        let staged = updated
+            .iter()
+            .filter_map(|msg| session.photo_paths_by_message_id.remove(&msg.id))
+            .filter(|staged_path| staged_path.as_path() != Path::new(path))
+            .collect::<Vec<_>>();
+        (updated, staged)
     };
-
     if state.active_account_id.borrow().as_str() == account_id {
         for message in &updated_messages {
             state.main_view.update_message(message);
         }
+    }
+    for staged_path in old_staged_paths {
+        remove_photo_file(&staged_path);
     }
 }
 
@@ -300,4 +337,3 @@ pub(crate) fn process_video_file(state: &Rc<ApplicationState>, account_id: &str,
         }
     }
 }
-

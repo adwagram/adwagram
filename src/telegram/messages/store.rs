@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::Path;
 
 use serde_json::Value;
 
@@ -7,6 +8,13 @@ use super::parser::{format_service_text, MessageItem, MessageStatus};
 #[derive(Default)]
 pub struct MessageStore {
     messages: Vec<MessageItem>,
+}
+
+fn valid_existing_path(path: Option<&String>) -> Option<String> {
+    path.map(String::as_str)
+        .map(str::trim)
+        .filter(|p| !p.is_empty() && Path::new(p).exists())
+        .map(str::to_owned)
 }
 
 impl MessageStore {
@@ -49,6 +57,17 @@ impl MessageStore {
             .iter_mut()
             .find(|item| item.chat_id == message.chat_id && item.id == message.id)
         {
+            let prev_photo_path = existing
+                .photo
+                .as_ref()
+                .and_then(|p| valid_existing_path(p.local_path.as_ref()));
+            if let (Some(prev_path), Some(new_photo)) = (prev_photo_path, message.photo.as_mut()) {
+                let new_valid = valid_existing_path(new_photo.local_path.as_ref()).is_some();
+                if !new_valid {
+                    new_photo.local_path = Some(prev_path);
+                    new_photo.is_downloading_completed = true;
+                }
+            }
             *existing = message;
         } else {
             self.messages.push(message);
@@ -56,7 +75,21 @@ impl MessageStore {
         self.messages.sort_by_key(|item| item.id);
     }
 
-    pub fn replace(&mut self, chat_id: i64, old_id: i64, message: MessageItem) {
+    pub fn replace(&mut self, chat_id: i64, old_id: i64, mut message: MessageItem) {
+        let prev_photo_path = self
+            .messages
+            .iter()
+            .find(|item| item.chat_id == chat_id && item.id == old_id)
+            .and_then(|existing| existing.photo.as_ref())
+            .and_then(|p| valid_existing_path(p.local_path.as_ref()));
+
+        if let (Some(prev_path), Some(new_photo)) = (prev_photo_path, message.photo.as_mut()) {
+            if valid_existing_path(new_photo.local_path.as_ref()).is_none() {
+                new_photo.local_path = Some(prev_path);
+                new_photo.is_downloading_completed = true;
+            }
+        }
+
         self.messages
             .retain(|item| !(item.chat_id == chat_id && item.id == old_id));
         self.upsert(message);
@@ -139,7 +172,18 @@ impl MessageStore {
             .messages
             .iter_mut()
             .find(|item| item.chat_id == chat_id && item.id == message_id)?;
+        let prev_photo_path = item
+            .photo
+            .as_ref()
+            .and_then(|p| valid_existing_path(p.local_path.as_ref()));
         item.apply_content(content, user_names);
+        if let (Some(prev_path), Some(photo)) = (prev_photo_path, item.photo.as_mut()) {
+            let current_valid = valid_existing_path(photo.local_path.as_ref()).is_some();
+            if !current_valid {
+                photo.local_path = Some(prev_path);
+                photo.is_downloading_completed = true;
+            }
+        }
         item.is_edited = true;
         Some(item.clone())
     }

@@ -248,12 +248,20 @@ impl MainView {
 
     pub fn set_messages(&self, chat_id: i64, messages: &[MessageItem]) {
         if self.sidebar.selected_chat_id.get() == Some(chat_id) {
+            self.conversation.split_view.set_show_content(true);
+            self.conversation
+                .content_toolbar
+                .set_content(Some(&self.conversation.chat_view.widget));
             self.conversation.chat_view.set_messages(messages);
         }
     }
 
     pub fn set_history_messages(&self, chat_id: i64, messages: &[MessageItem], prepend: bool) {
         if self.sidebar.selected_chat_id.get() == Some(chat_id) {
+            self.conversation.split_view.set_show_content(true);
+            self.conversation
+                .content_toolbar
+                .set_content(Some(&self.conversation.chat_view.widget));
             if prepend {
                 self.conversation.chat_view.prepend_messages(messages);
             } else {
@@ -310,5 +318,12 @@ impl MainView {
         if let Some(handler) = self.sidebar.chat_selected_handler.borrow().as_ref() {
             handler(None);
         }
+    }
+
+    pub fn is_window_active(&self) -> bool {
+        self.widget
+            .root()
+            .and_then(|root| root.downcast::<gtk4::Window>().ok())
+            .is_some_and(|window| window.is_active())
     }
 }

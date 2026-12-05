@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::rc::Rc;
 
 use serde_json::{json, Value};
@@ -9,7 +10,7 @@ use crate::app::media::{
 };
 use crate::app::replies::request_missing_reply_messages;
 use crate::app::state::{ApplicationState, ReplyPreview};
-use crate::i18n::gettext_format;
+use crate::i18n::{gettext, gettext_format};
 use crate::telegram::attachments::photo_output_path;
 use crate::telegram::messages::{
     build_edit_message_text_payload, build_photo_message_payload, build_text_message_payload,
@@ -24,6 +25,28 @@ fn attach_reply_to_message_id(request: &mut Value, reply_to_message_id: Option<i
     if let Some(message_id) = reply_to_message_id.filter(|&id| id > 0) {
         request["reply_to_message_id"] = json!(message_id);
     }
+}
+
+fn extract_send_error_message(update: &Value) -> String {
+    if let Some(msg) = update
+        .get("error_message")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return msg.to_owned();
+    }
+
+    if let Some(msg) = update
+        .pointer("/error/message")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return msg.to_owned();
+    }
+
+    gettext("Failed to send message")
 }
 
 pub(crate) fn send_message(state: &Rc<ApplicationState>, submission: &ComposerSubmission) -> bool {
@@ -230,11 +253,6 @@ pub(crate) fn process_message_send_succeeded(
         return;
     };
     let new_id = message.get("id").and_then(Value::as_i64);
-    let mut ids = vec![old_id];
-    if let Some(new_id) = new_id {
-        ids.push(new_id);
-    }
-    cleanup_photo_paths_for_message_ids(state, account_id, &ids);
     let (requested_user, messages) = {
         let mut sessions = state.sessions.borrow_mut();
         let Some(session) = sessions.get_mut(account_id) else {
@@ -248,6 +266,14 @@ pub(crate) fn process_message_send_succeeded(
             .and_then(Value::as_str)
             .or_else(|| message.get("@extra").and_then(Value::as_str));
         let pending_preview = extra.and_then(|key| session.pending_reply_sends.remove(key));
+
+        let previous_photo_path = session
+            .message_store
+            .get(chat_id, old_id)
+            .and_then(|existing| existing.photo.as_ref())
+            .and_then(|p| p.local_path.as_ref())
+            .filter(|p| !p.trim().is_empty() && Path::new(p).exists())
+            .cloned();
 
         let Some((mut message, requested_users)) = prepare_message(session, message) else {
             return;
@@ -263,9 +289,80 @@ pub(crate) fn process_message_send_succeeded(
                 .filter(|t| !t.trim().is_empty())
                 .or(preview.text);
         }
+        //let mut has_downloaded_photo = false;
+        if let Some(photo) = message.photo.as_mut() {
+            if let Some(downloaded_path) = session.downloaded_photo_paths.get(&photo.file_id) {
+                if Path::new(downloaded_path).exists() {
+                    photo.local_path = Some(downloaded_path.clone());
+                    photo.is_downloading_completed = true;
+                    //has_downloaded_photo = true;
+                }
+            }
+            let current_valid = photo
+                .local_path
+                .as_deref()
+                .filter(|p| !p.trim().is_empty())
+                .is_some_and(|p| Path::new(p).exists());
+            if !current_valid {
+                if let Some(staged_path) = new_id
+                    .and_then(|id| session.photo_paths_by_message_id.get(&id))
+                    .or_else(|| session.photo_paths_by_message_id.get(&old_id))
+                {
+                    if staged_path.exists() {
+                        if let Some(path_str) = staged_path.to_str().map(str::to_owned) {
+                            photo.local_path = Some(path_str);
+                            photo.is_downloading_completed = true;
+                        }
+                    }
+                }
+            }
+            let still_valid = photo
+                .local_path
+                .as_deref()
+                .filter(|p| !p.trim().is_empty())
+                .is_some_and(|p| Path::new(p).exists());
+            if !still_valid {
+                if let Some(preserved_path) = previous_photo_path {
+                    photo.local_path = Some(preserved_path);
+                    photo.is_downloading_completed = true;
+                } else if photo.file_id > 0 {
+                    session.requested_photo_file_ids.remove(&photo.file_id);
+                }
+            }
+            if let Some(valid_path) = photo
+                .local_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|p| !p.is_empty() && Path::new(p).exists())
+            {
+                photo.is_downloading_completed = true;
+                //has_downloaded_photo = true;
+                if photo.file_id > 0 {
+                    session
+                        .downloaded_photo_paths
+                        .insert(photo.file_id, valid_path.to_owned());
+                }
+                if let Some(new_id) = new_id {
+                    session
+                        .photo_paths_by_message_id
+                        .insert(new_id, std::path::PathBuf::from(valid_path));
+                }
+            }
+        }
         session.message_store.replace(chat_id, old_id, message);
-        (requested_users, session.message_store.ordered())
+        (
+            requested_users,
+            session.message_store.ordered(),
+            //has_downloaded_photo,
+        )
     };
+    //if has_downloaded_photo {
+    //    if let Some(new_id) = new_id {
+    //        if new_id != old_id {
+    //            cleanup_photo_paths_for_message_ids(state, account_id, &[old_id]);
+    //        }
+    //    }
+    //}
     request_sender_users(state, account_id, requested_user);
     request_missing_reply_messages(state, account_id, &messages);
     if state.active_account_id.borrow().as_str() == account_id {
@@ -314,7 +411,12 @@ pub(crate) fn process_message_send_failed(
         }
         session.message_store.ordered()
     };
+    let error_detail = extract_send_error_message(update);
     if state.active_account_id.borrow().as_str() == account_id {
+        state.main_view.show_toast(&gettext_format(
+            "Could not send message: {error}",
+            &[("error", &error_detail)],
+        ));
         state.main_view.set_messages(chat_id, &messages);
         request_photo_downloads(state, account_id, &messages);
         request_video_downloads(state, account_id, &messages);

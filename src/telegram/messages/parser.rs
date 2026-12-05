@@ -258,7 +258,21 @@ fn i64_to_i32_clamped(value: i64) -> i32 {
 
 pub(super) fn parse_photo_content(content: &Value) -> Option<PhotoAttachment> {
     let sizes = content.pointer("/photo/sizes")?.as_array()?;
-    let chosen = sizes.last()?;
+    let chosen = sizes
+        .iter()
+        .rev()
+        .find(|size| {
+            let file = size.get("photo");
+            let completed = file
+                .and_then(|f| f.pointer("/local/is_downloading_completed"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let has_path =
+                non_empty_trimmed_str(file.and_then(|f| f.pointer("/local/path"))).is_some();
+            completed && has_path
+        })
+        .or_else(|| sizes.last())?;
+
     let width = i64_to_i32_clamped(chosen.get("width").and_then(Value::as_i64).unwrap_or(0));
     let height = i64_to_i32_clamped(chosen.get("height").and_then(Value::as_i64).unwrap_or(0));
     let file = chosen.get("photo")?;

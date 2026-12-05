@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use gtk4::gio;
+use gtk4::gio::{self, prelude::FileExt};
 
 use super::AttachmentKind;
 
@@ -27,9 +27,30 @@ pub(super) fn detect_attachment_kind(content_type: &str, path: &Path) -> Attachm
         .map(str::to_ascii_lowercase)
         .as_deref()
     {
+        Some("jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "heic" | "avif") => {
+            AttachmentKind::Photo
+        }
         Some("mp4" | "mov" | "mkv" | "webm" | "avi" | "m4v") => AttachmentKind::Video,
         _ => AttachmentKind::Document,
     }
+}
+
+pub(super) fn detect_attachment_kind_for_file(file: &gio::File, path: &Path) -> AttachmentKind {
+    let content_type = file
+        .query_info(
+            gio::FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE,
+            gio::FileQueryInfoFlags::NONE,
+            gio::Cancellable::NONE,
+        )
+        .ok()
+        .and_then(|info| info.content_type())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| {
+            let filename = path.file_name().and_then(|n| n.to_str());
+            gio::content_type_guess(filename, &[]).0.to_string()
+        });
+
+    detect_attachment_kind(&content_type, path)
 }
 
 #[cfg(test)]

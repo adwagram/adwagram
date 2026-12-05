@@ -21,7 +21,8 @@ use message_list::{
     MessageRow,
 };
 
-const INITIAL_REVEAL_DELAY_MS: u64 = 45;
+//const INITIAL_REVEAL_DELAY_MS: u64 = 180;
+const BOTTOM_SETTLE_DELAY_MS: u64 = 180;
 
 type LoadOlderHandler = Rc<dyn Fn()>;
 pub(super) type MessageActionHandler = Rc<dyn Fn(MessageAction, MessageItem)>;
@@ -48,6 +49,7 @@ pub struct ChatView {
     message_action_handler: Rc<RefCell<Option<MessageActionHandler>>>,
     suppress_scroll_handler: Rc<Cell<usize>>,
     awaiting_initial_messages: Rc<Cell<bool>>,
+    scroll_generation: Rc<Cell<u64>>,
 }
 
 pub fn install_css() {
@@ -97,6 +99,7 @@ pub fn build_chat_view() -> ChatView {
         message_action_handler: Rc::new(RefCell::new(None)),
         suppress_scroll_handler,
         awaiting_initial_messages: Rc::new(Cell::new(false)),
+        scroll_generation: Rc::new(Cell::new(0)),
     }
 }
 
@@ -143,14 +146,21 @@ impl ChatView {
     }
 
     pub fn clear(&self) {
+        let gen = self.scroll_generation.get().wrapping_add(1);
+        self.scroll_generation.set(gen);
         self.suppress_scroll_handler
             .set(self.suppress_scroll_handler.get().saturating_add(1));
         self.clear_rows();
         self.awaiting_initial_messages.set(true);
-        self.message_list.set_visible(false);
+        self.message_list.set_visible(true);
         self.message_list.set_opacity(1.0);
         let suppress = self.suppress_scroll_handler.clone();
-        glib::idle_add_local_once(move || suppress.set(suppress.get().saturating_sub(1)));
+        let scroll_gen = self.scroll_generation.clone();
+        glib::idle_add_local_once(move || {
+            if scroll_gen.get() == gen {
+                suppress.set(suppress.get().saturating_sub(1));
+            }
+        });
     }
 
     pub fn set_messages(&self, messages: &[MessageItem]) {
@@ -158,18 +168,26 @@ impl ChatView {
             return;
         }
 
+        let gen = self.scroll_generation.get().wrapping_add(1);
+        self.scroll_generation.set(gen);
+
         let adjustment = self.widget.vadjustment();
-        let is_initial_reveal = self.awaiting_initial_messages.get() && !messages.is_empty();
-        let had_no_rows = self.message_rows.borrow().is_empty();
+        let current_row_count = self.message_rows.borrow().len();
+        let is_initial_reveal = (self.awaiting_initial_messages.get()
+            || (current_row_count <= 1 && messages.len() > 1))
+            && !messages.is_empty();
+        let had_no_rows = current_row_count == 0;
         let previous_value = adjustment.value();
         let previous_upper = adjustment.upper();
         let previous_bottom = (previous_upper - adjustment.page_size()).max(adjustment.lower());
         let should_scroll_bottom =
-            is_initial_reveal || had_no_rows || (previous_bottom - previous_value <= 32.0);
+            is_initial_reveal || had_no_rows || (previous_bottom - previous_value <= 48.0);
 
         if is_initial_reveal {
-            self.message_list.set_visible(false);
+            self.awaiting_initial_messages.set(false);
         }
+        self.message_list.set_visible(true);
+        self.message_list.set_opacity(1.0);
 
         self.suppress_scroll_handler
             .set(self.suppress_scroll_handler.get().saturating_add(1));
@@ -187,7 +205,7 @@ impl ChatView {
             .collect();
         for key in stale_keys {
             if let Some(row) = rows.remove(&key) {
-                self.message_list.remove(&row.widget);
+                remove_row_if_child(&self.message_list, &row.widget);
             }
         }
 
@@ -220,50 +238,53 @@ impl ChatView {
         drop(rows);
 
         for (index, row) in ordered_rows.iter().enumerate() {
-            let needs_place = self
-                .message_list
-                .row_at_index(index as i32)
-                .is_none_or(|current| current.as_ptr() != row.widget.as_ptr());
-            if needs_place {
-                self.message_list.remove(&row.widget);
-                self.message_list.insert(&row.widget, index as i32);
+            let target_index = index as i32;
+            match row_index_in_list(&self.message_list, &row.widget) {
+                Some(current_index) if current_index == target_index => {}
+                Some(_) => {
+                    remove_row_if_child(&self.message_list, &row.widget);
+                    self.message_list.insert(&row.widget, target_index);
+                }
+                None => {
+                    self.message_list.insert(&row.widget, target_index);
+                }
             }
         }
+
+        self.message_list.queue_resize();
+        self.widget.queue_resize();
 
         let message_list = self.message_list.clone();
         let awaiting_initial = self.awaiting_initial_messages.clone();
         let suppress = self.suppress_scroll_handler.clone();
+        let scroll_gen = self.scroll_generation.clone();
         glib::idle_add_local_once(move || {
+            if scroll_gen.get() != gen {
+                return;
+            }
             if should_scroll_bottom {
                 scroll_to_bottom(&adjustment);
             } else {
                 restore_scroll_position(&adjustment, previous_value, previous_upper);
             }
-
-            if is_initial_reveal {
-                let message_list_show = message_list.clone();
-                let awaiting_show = awaiting_initial.clone();
-                let suppress_show = suppress.clone();
-                let adj_recheck = adjustment.clone();
+            awaiting_initial.set(false);
+            message_list.set_visible(true);
+            message_list.set_opacity(1.0);
+            if should_scroll_bottom {
+                let adj_settle = adjustment.clone();
+                let suppress_settle = suppress.clone();
+                let scroll_gen_settle = scroll_gen.clone();
                 glib::timeout_add_local_once(
-                    Duration::from_millis(INITIAL_REVEAL_DELAY_MS),
+                    Duration::from_millis(BOTTOM_SETTLE_DELAY_MS),
                     move || {
-                        scroll_to_bottom(&adj_recheck);
-                        message_list_show.set_visible(true);
-                        message_list_show.set_opacity(1.0);
-                        awaiting_show.set(false);
-
-                        let adj_final = adj_recheck.clone();
-                        let suppress_final = suppress_show.clone();
-                        glib::idle_add_local_once(move || {
-                            scroll_to_bottom(&adj_final);
-                            suppress_final.set(suppress_final.get().saturating_sub(1));
-                        });
+                        if scroll_gen_settle.get() != gen {
+                            return;
+                        }
+                        scroll_to_bottom(&adj_settle);
+                        suppress_settle.set(suppress_settle.get().saturating_sub(1));
                     },
                 );
             } else {
-                message_list.set_visible(true);
-                message_list.set_opacity(1.0);
                 suppress.set(suppress.get().saturating_sub(1));
             }
         });
@@ -348,7 +369,7 @@ impl ChatView {
         let previous_value = adjustment.value();
         let previous_upper = adjustment.upper();
         let previous_bottom = (previous_upper - adjustment.page_size()).max(adjustment.lower());
-        let was_at_bottom = previous_bottom - previous_value <= 32.0;
+        let was_at_bottom = previous_bottom - previous_value <= 48.0;
 
         self.suppress_scroll_handler
             .set(self.suppress_scroll_handler.get().saturating_add(1));
@@ -376,7 +397,7 @@ impl ChatView {
         let mut removed_any = false;
         for message_id in message_ids {
             if let Some(row) = rows.remove(&(chat_id, *message_id)) {
-                self.message_list.remove(&row.widget);
+                remove_row_if_child(&self.message_list, &row.widget);
                 removed_any = true;
             }
         }
@@ -409,9 +430,16 @@ fn apply_row_update(
     );
     update_photo_display(row, message);
     update_video_display(row, message, active_video_downloads);
+    row.widget.queue_resize();
     row.edited.set_visible(message.is_edited);
     if let Some(status) = &row.status {
         status.set_text(&status_text(message.status));
+    }
+}
+
+fn remove_row_if_child(list: &ListBox, row: &gtk4::ListBoxRow) {
+    if row.parent().as_ref() == Some(list.upcast_ref::<gtk4::Widget>()) {
+        list.remove(row);
     }
 }
 

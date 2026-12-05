@@ -4,7 +4,7 @@ use gtk4::prelude::*;
 use serde_json::{json, Value};
 
 use crate::app::history::request_chat_history;
-use crate::app::messaging::message_notification_id;
+use crate::app::notifications::notification_id;
 use crate::app::state::ApplicationState;
 use crate::telegram::client::Client;
 
@@ -22,7 +22,7 @@ pub(crate) fn handle_chat_selection(
     };
     let selected_chat_id = selection.as_ref().map(|(chat_id, _)| *chat_id);
     if let Some(chat_id) = selected_chat_id {
-        state.app.withdraw_notification(&message_notification_id(
+        state.app.withdraw_notification(&notification_id(
             state.active_account_id.borrow().as_str(),
             chat_id,
         ));

@@ -7,7 +7,7 @@ use libadwaita::prelude::*;
 use libadwaita::{AboutDialog, Application, ApplicationWindow, StatusPage};
 
 use crate::app::accounts::{activate_account, add_account, disconnect_account, show_account};
-use crate::app::messaging::message_notification_id;
+use crate::app::notifications::notification_id;
 use crate::app::state::ApplicationState;
 use crate::i18n::gettext;
 use crate::ui;
@@ -105,7 +105,7 @@ pub(crate) fn register_actions(
         }
         state
             .app
-            .withdraw_notification(&message_notification_id(&account_id, chat_id));
+            .withdraw_notification(&notification_id(&account_id, chat_id));
         if !state.main_view.select_chat(chat_id) {
             eprintln!("Could not open notification chat {chat_id} for account {account_id}");
         }

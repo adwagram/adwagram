@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::path::Path;
 
 use serde_json::Value;
 
@@ -104,21 +105,94 @@ pub(crate) fn prepare_message(
     {
         message.status = MessageStatus::Read;
     }
+
+    let existing_outgoing_path = if message.is_outgoing {
+        session
+            .message_store
+            .get(chat_id, message.id)
+            .and_then(|existing| existing.photo.as_ref())
+            .and_then(|p| p.local_path.as_ref())
+            .filter(|p| !p.trim().is_empty() && Path::new(p).exists())
+            .cloned()
+            .or_else(|| {
+                session
+                    .photo_paths_by_message_id
+                    .values()
+                    .find(|p| p.exists())
+                    .and_then(|p| p.to_str().map(str::to_owned))
+            })
+    } else {
+        None
+    };
+
     if let Some(photo) = message.photo.as_mut() {
         if let Some(path) = session.downloaded_photo_paths.get(&photo.file_id) {
-            photo.local_path = Some(path.clone());
+            if Path::new(path).exists() {
+                photo.local_path = Some(path.clone());
+                photo.is_downloading_completed = true;
+            }
+        }
+
+        let current_valid = photo
+            .local_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .is_some_and(|p| Path::new(p).exists());
+
+        if !current_valid {
+            if let Some(staged_path) = session.photo_paths_by_message_id.get(&message.id) {
+                if staged_path.exists() {
+                    if let Some(path_str) = staged_path.to_str().map(str::to_owned) {
+                        photo.local_path = Some(path_str);
+                        photo.is_downloading_completed = true;
+                    }
+                }
+            }
+        }
+
+        let still_valid = photo
+            .local_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .is_some_and(|p| Path::new(p).exists());
+
+        if still_valid {
+            if let Some(valid_path) = photo.local_path.as_deref().map(str::trim) {
+                photo.is_downloading_completed = true;
+                if photo.file_id > 0 {
+                    session
+                        .downloaded_photo_paths
+                        .insert(photo.file_id, valid_path.to_owned());
+                }
+            }
+        } else if let Some(preserved_path) = existing_outgoing_path {
+            photo.local_path = Some(preserved_path.clone());
             photo.is_downloading_completed = true;
+            if photo.file_id > 0 {
+                session
+                    .downloaded_photo_paths
+                    .insert(photo.file_id, preserved_path);
+            }
+        } else {
+            photo.local_path = None;
+            photo.is_downloading_completed = false;
         }
     }
+
     if let Some(video) = message.video.as_mut() {
         if video.thumbnail_path.is_none() {
             if let Some(thumb_id) = video.thumbnail_file_id {
                 if let Some(path) = session.downloaded_photo_paths.get(&thumb_id) {
-                    video.thumbnail_path = Some(path.clone());
+                    if Path::new(path).exists() {
+                        video.thumbnail_path = Some(path.clone());
+                    }
                 }
             }
         }
     }
+
     let requested_users = message
         .sender_user_id
         .into_iter()

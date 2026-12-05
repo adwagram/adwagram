@@ -174,6 +174,8 @@ pub(crate) fn process_history_response(state: &Rc<ApplicationState>, account_id:
         state
             .main_view
             .set_history_messages(chat_id, &messages, prepend);
+        request_photo_downloads(state, account_id, &messages);
+        request_video_downloads(state, account_id, &messages);
 
         let weak_state = Rc::downgrade(state);
         let account_id_follow_up = account_id.to_owned();
@@ -184,8 +186,6 @@ pub(crate) fn process_history_response(state: &Rc<ApplicationState>, account_id:
             };
             request_sender_users(&state, &account_id_follow_up, requested_users);
             request_missing_reply_messages(&state, &account_id_follow_up, &messages_follow_up);
-            request_photo_downloads(&state, &account_id_follow_up, &messages_follow_up);
-            request_video_downloads(&state, &account_id_follow_up, &messages_follow_up);
         });
     }
     mark_messages_viewed(state, account_id, chat_id, message_ids);

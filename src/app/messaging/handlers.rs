@@ -8,7 +8,6 @@ use crate::app::media::{request_photo_downloads, request_video_downloads};
 use crate::app::replies::request_missing_reply_messages;
 use crate::app::state::ApplicationState;
 
-use super::notifications::show_new_message_notification;
 use super::prepare::prepare_message;
 
 pub(super) fn process_user_response(
@@ -111,6 +110,43 @@ pub(super) fn process_message_content_update(
             content,
             &session.user_names,
         );
+        if let Some(photo_info) = message
+            .as_ref()
+            .and_then(|message| message.photo.as_ref())
+            .map(|photo| (photo.file_id, photo.local_path.clone()))
+        {
+            let (file_id, existing_local_path) = photo_info;
+            let has_valid_existing = existing_local_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .is_some_and(|p| std::path::Path::new(p).exists());
+
+            if !has_valid_existing {
+                if let Some(path) = (file_id > 0)
+                    .then(|| session.downloaded_photo_paths.get(&file_id))
+                    .flatten()
+                    .cloned()
+                    .or_else(|| {
+                        session
+                            .photo_paths_by_message_id
+                            .get(&message_id)
+                            .and_then(|p| p.exists().then(|| p.to_str().map(str::to_owned)).flatten())
+                    })
+                {
+                    if file_id > 0 {
+                        session
+                            .downloaded_photo_paths
+                            .insert(file_id, path.clone());
+                    }
+                    message = session
+                        .message_store
+                        .update_photo_file(file_id, &path)
+                        .into_iter()
+                        .find(|message| message.chat_id == chat_id && message.id == message_id);
+                }
+            }
+        }
         if let Some(file_id) = message
             .as_ref()
             .and_then(|message| message.photo.as_ref())
@@ -205,15 +241,13 @@ pub(super) fn process_new_message(
     if let Some(messages) = messages {
         request_missing_reply_messages(state, account_id, &messages);
         if state.active_account_id.borrow().as_str() == account_id {
-            state.main_view.set_messages(chat_id, &messages);
             request_photo_downloads(state, account_id, &messages);
             request_video_downloads(state, account_id, &messages);
-        }
-        if state.active_account_id.borrow().as_str() == account_id {
+            state.main_view.set_messages(chat_id, &messages);
             mark_messages_viewed(state, account_id, chat_id, vec![message.id]);
         }
     }
-    show_new_message_notification(state, account_id, &message);
+    crate::app::notifications::show_new_message_notification(state, account_id, &message);
 }
 
 pub(super) fn process_deleted_messages(

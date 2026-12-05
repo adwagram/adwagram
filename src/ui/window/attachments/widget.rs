@@ -8,7 +8,7 @@ use gtk4::{gio, Box as GtkBox, Button, CheckButton, Entry, Label, Orientation, P
 use crate::i18n::gettext;
 
 use super::super::composer::{reset_composer, ComposerMode, ComposerSubmission, SendMessageHandler};
-use super::detection::detect_attachment_kind;
+use super::detection::detect_attachment_kind_for_file;
 use super::{AttachmentKind, AttachmentSubmission};
 
 #[derive(Clone)]
@@ -154,8 +154,7 @@ pub(in crate::ui::window) fn build_attachment_composer(
                         eprintln!("Selected attachment path is not valid UTF-8");
                         return;
                     };
-                    let content_type = gio::content_type_guess(Some(path.as_path()), &[]).0;
-                    let kind = detect_attachment_kind(content_type.as_str(), path.as_path());
+                    let kind = detect_attachment_kind_for_file(&file, path.as_path());
                     let is_image = kind == AttachmentKind::Photo;
                     let is_video = kind == AttachmentKind::Video;
                     let filename = file
@@ -172,14 +171,26 @@ pub(in crate::ui::window) fn build_attachment_composer(
                     composer
                         .picture
                         .set_filename(if is_image { Some(path.as_path()) } else { None });
-                    composer.picture.set_visible(is_image);
+                    if is_image {
+                        if let Ok(texture) = gtk4::gdk::Texture::from_filename(path.as_path()) {
+                            composer.picture.set_paintable(Some(&texture));
+                        } else {
+                            composer.picture.set_filename(Some(path.as_path()));
+                        }
+                        composer.picture.set_visible(true);
+                    } else {
+                        composer.picture.set_paintable(None::<&gtk4::gdk::Paintable>);
+                        composer.picture.set_visible(false);
+                    }
                     photo_option.set_sensitive(is_image);
                     video_option.set_sensitive(is_video);
+                    document_option.set_sensitive(true);
                     photo_option.set_active(is_image);
                     video_option.set_active(is_video);
                     document_option.set_active(!is_image && !is_video);
                     composer.caption_entry.set_text("");
                     composer.widget.set_visible(true);
+                    composer.caption_entry.grab_focus();
                     entry.set_sensitive(false);
                     send.set_sensitive(false);
                     attach.set_sensitive(false);
@@ -241,6 +252,11 @@ pub(in crate::ui::window) fn build_attachment_composer(
         }
     });
 
+    let send_button_for_caption = attachment_send_button.clone();
+    caption_entry.connect_activate(move |_| {
+        send_button_for_caption.emit_clicked();
+    });
+
     composer
 }
 
@@ -248,6 +264,7 @@ impl AttachmentComposer {
     pub(in crate::ui::window) fn clear(&self) {
         self.pending.borrow_mut().take();
         self.widget.set_visible(false);
+        self.picture.set_paintable(None::<&gtk4::gdk::Paintable>);
         self.picture.set_filename(None::<&Path>);
         self.picture.set_visible(false);
         self.filename.set_text("");

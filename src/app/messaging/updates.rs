@@ -6,16 +6,11 @@ use crate::app::history::process_history_response;
 use crate::app::media::{process_photo_file, process_photo_send_response, process_video_file};
 use crate::app::replies::{process_reply_message_response, process_reply_send_response};
 use crate::app::state::ApplicationState;
-
 use super::handlers::{
     process_deleted_messages, process_message_content_update, process_new_message,
     process_user_response,
 };
 use super::send::{process_message_send_failed, process_message_send_succeeded};
-
-pub(crate) use super::notifications::message_notification_id;
-#[cfg(test)]
-pub(crate) use super::notifications::notification_excerpt;
 
 pub(crate) fn chat_id_from_update(update: &Value) -> Option<i64> {
     match update.get("@type").and_then(Value::as_str) {

@@ -5,10 +5,11 @@ mod ui;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
-use gtk4::prelude::*;
-use libadwaita::glib;
+use gtk4::gio::{self, prelude::*};
+use gtk4::glib::{self, VariantTy};
+use libadwaita::prelude::*;
 use libadwaita::{Application, ApplicationWindow};
 
 use app::accounts::{show_account, start_account};
@@ -16,10 +17,67 @@ use app::actions::{register_actions, show_startup_error, APP_ID};
 use app::chats::{handle_chat_search, handle_chat_selection};
 use app::history::request_older_history;
 use app::messaging::{handle_message_action, send_message};
+use app::notifications::withdraw_chat_notification;
 use app::state::ApplicationState;
 use i18n::gettext;
 use telegram::accounts::AccountManager;
 use telegram::client::TdlibRuntime;
+
+fn register_notification_hooks(
+    app: &Application,
+    state_slot: Weak<RefCell<Option<Rc<ApplicationState>>>>,
+    state: &Rc<ApplicationState>,
+) {
+    let open_chat_action = gio::SimpleAction::new(
+        "open-chat",
+        Some(VariantTy::new("(sx)").expect("valid (account_id, chat_id) variant type")),
+    );
+    let slot_for_action = state_slot.clone();
+    open_chat_action.connect_activate(move |_, param| {
+        let Some(slot) = slot_for_action.upgrade() else {
+            return;
+        };
+        let Some(state) = slot.borrow().as_ref().cloned() else {
+            return;
+        };
+        let Some((account_id, chat_id)) = param.and_then(|value| value.get::<(String, i64)>())
+        else {
+            return;
+        };
+        state.window.present();
+        withdraw_chat_notification(state.app.upcast_ref(), &account_id, chat_id);
+        if state.main_view.select_chat(chat_id) {
+            let title = state
+                .sessions
+                .borrow()
+                .get(&account_id)
+                .and_then(|session| session.chat_store.get(chat_id))
+                .map(|chat| chat.title.clone())
+                .unwrap_or_default();
+            handle_chat_selection(&state, Some((chat_id, title)));
+        }
+    });
+    app.add_action(&open_chat_action);
+
+    let weak_state = Rc::downgrade(state);
+    state.window.connect_is_active_notify(move |window| {
+        if !window.is_active() {
+            return;
+        }
+        let Some(state) = weak_state.upgrade() else {
+            return;
+        };
+        let account_id = state.active_account_id.borrow().clone();
+        let open_chat_id = state
+            .sessions
+            .borrow()
+            .get(&account_id)
+            .and_then(|session| session.open_chat_id);
+        if let Some(chat_id) = open_chat_id {
+            withdraw_chat_notification(state.app.upcast_ref(), &account_id, chat_id);
+        }
+    });
+}
 
 fn main() -> glib::ExitCode {
     if let Err(error) = i18n::init() {
@@ -100,9 +158,15 @@ fn main() -> glib::ExitCode {
             send_on_enter,
             hide_notification_content,
         });
+        register_notification_hooks(app, Rc::downgrade(&state_slot), &state);
+
         let weak_state = Rc::downgrade(&state);
         state.main_view.set_chat_selected_handler(move |selection| {
             if let Some(state) = weak_state.upgrade() {
+                if let Some((chat_id, _)) = selection.as_ref() {
+                    let account_id = state.active_account_id.borrow().clone();
+                    withdraw_chat_notification(state.app.upcast_ref(), &account_id, *chat_id);
+                }
                 handle_chat_selection(&state, selection);
             }
         });
