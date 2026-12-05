@@ -21,6 +21,13 @@ use crate::ui::window::{AttachmentKind, ComposerMode, ComposerSubmission};
 use super::photo_send::spawn_prepared_photo_send;
 use super::prepare::prepare_message;
 
+fn is_heic_or_heif(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "heic" | "heif"))
+}
+
 fn attach_reply_to_message_id(request: &mut Value, reply_to_message_id: Option<i64>) {
     if let Some(message_id) = reply_to_message_id.filter(|&id| id > 0) {
         request["reply_to_message_id"] = json!(message_id);
@@ -55,11 +62,9 @@ pub(crate) fn send_message(state: &Rc<ApplicationState>, submission: &ComposerSu
         return false;
     }
     let account_id = state.active_account_id.borrow().clone();
-    let photo_destination = if submission
-        .attachment
-        .as_ref()
-        .is_some_and(|attachment| attachment.kind == AttachmentKind::Photo)
-    {
+    let photo_destination = if submission.attachment.as_ref().is_some_and(|attachment| {
+        attachment.kind == AttachmentKind::Photo && !is_heic_or_heif(&attachment.path)
+    }) {
         match photo_output_path(&account_id) {
             Ok(path) => Some(path),
             Err(error) => {
@@ -198,6 +203,19 @@ pub(crate) fn build_message_request(chat_id: i64, submission: &ComposerSubmissio
                 "text": attachment.caption
             });
             match attachment.kind {
+                AttachmentKind::Photo if is_heic_or_heif(&attachment.path) => {
+                    let mut request = json!({
+                        "@type": "sendMessage",
+                        "chat_id": chat_id,
+                        "input_message_content": {
+                            "@type": "inputMessageDocument",
+                            "document": input_file,
+                            "caption": caption
+                        }
+                    });
+                    attach_reply_to_message_id(&mut request, reply_to_message_id);
+                    request
+                }
                 AttachmentKind::Photo => build_photo_message_payload(
                     chat_id,
                     &attachment.path,

@@ -36,6 +36,15 @@ pub struct VideoAttachment {
 }
 
 #[derive(Clone, Debug)]
+pub struct DocumentAttachment {
+    pub file_id: i64,
+    pub file_name: String,
+    pub mime_type: String,
+    pub local_path: Option<String>,
+    pub is_downloading_completed: bool,
+}
+
+#[derive(Clone, Debug)]
 pub struct MessageItem {
     pub chat_id: i64,
     pub id: i64,
@@ -56,6 +65,7 @@ pub struct MessageItem {
     pub reply_to_text: Option<String>,
     pub photo: Option<PhotoAttachment>,
     pub video: Option<VideoAttachment>,
+    pub document: Option<DocumentAttachment>,
 }
 
 impl MessageItem {
@@ -160,6 +170,7 @@ impl MessageItem {
             reply_to_text,
             photo: None,
             video: None,
+            document: None,
         };
         item.apply_content(content, user_names);
         Some(item)
@@ -173,6 +184,7 @@ impl MessageItem {
         self.service_user_ids.clear();
         self.photo = None;
         self.video = None;
+        self.document = None;
 
         match content_type {
             "messageText" => {
@@ -194,6 +206,17 @@ impl MessageItem {
                 self.caption = caption.clone();
                 self.text = caption.unwrap_or_else(|| gettext("Video"));
                 self.video = parse_video_content(content);
+            }
+            "messageDocument" => {
+                let caption = extract_caption(content);
+                self.caption = caption.clone();
+                let doc = parse_document_content(content);
+                let fallback_label = doc
+                    .as_ref()
+                    .map(|d| d.file_name.clone())
+                    .unwrap_or_else(|| gettext("Document"));
+                self.text = caption.unwrap_or(fallback_label);
+                self.document = parse_document_content(content);
             }
             "messageAnimatedEmoji" => {
                 self.text = extract_animated_emoji(content).unwrap_or_else(|| gettext("Emoji"));
@@ -334,6 +357,30 @@ pub(super) fn parse_video_content(content: &Value) -> Option<VideoAttachment> {
         thumbnail_path,
         local_path,
         is_downloading_active,
+        is_downloading_completed,
+    })
+}
+
+pub(super) fn parse_document_content(content: &Value) -> Option<DocumentAttachment> {
+    let doc_obj = content.get("document")?;
+    let file_name = non_empty_trimmed_str(doc_obj.get("file_name"))
+        .unwrap_or_else(|| gettext("Document"));
+    let mime_type = non_empty_trimmed_str(doc_obj.get("mime_type"))
+        .unwrap_or_else(|| "application/octet-stream".to_owned());
+
+    let file = doc_obj.get("document");
+    let file_id = file.and_then(|f| f.get("id")).and_then(Value::as_i64).unwrap_or(0);
+    let is_downloading_completed = file
+        .and_then(|f| f.pointer("/local/is_downloading_completed"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let local_path = non_empty_trimmed_str(file.and_then(|f| f.pointer("/local/path")));
+
+    Some(DocumentAttachment {
+        file_id,
+        file_name,
+        mime_type,
+        local_path,
         is_downloading_completed,
     })
 }

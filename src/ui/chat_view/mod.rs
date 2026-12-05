@@ -11,11 +11,13 @@ use crate::telegram::messages::MessageItem;
 
 mod photo;
 mod video;
+mod document;
 mod message_actions;
 mod message_list;
 
 use photo::update_photo_display;
 use video::update_video_display;
+use document::update_document_display;
 use message_list::{
     build_message_bubble, is_emoji_only, set_message_text, set_reply_reference, status_text,
     MessageRow,
@@ -430,6 +432,7 @@ fn apply_row_update(
     );
     update_photo_display(row, message);
     update_video_display(row, message, active_video_downloads);
+    update_document_display(row, message);
     row.widget.queue_resize();
     row.edited.set_visible(message.is_edited);
     if let Some(status) = &row.status {

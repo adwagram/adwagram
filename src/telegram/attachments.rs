@@ -31,7 +31,7 @@ pub fn photo_output_path(account_id: &str) -> Result<PathBuf, String> {
     Ok(dir.join(format!("photo_{nanos}.jpg")))
 }
 
-pub fn prepare_photo_as_jpeg(source_path: &Path, output_path: &Path) -> Result<(), String> {
+pub fn prepare_photo(source_path: &Path, output_path: &Path) -> Result<PathBuf, String> {
     if !source_path.exists() {
         return Err(gettext("Selected image file does not exist"));
     }
@@ -41,11 +41,16 @@ pub fn prepare_photo_as_jpeg(source_path: &Path, output_path: &Path) -> Result<(
             .map_err(|err| format!("{}: {err}", gettext("Cache directory error")))?;
     }
 
-    // Verifica che il file sia leggibile come immagine prima di copiarlo
     let _texture = gtk4::gdk::Texture::from_filename(source_path)
         .map_err(|err| format!("{}: {err}", gettext("Unsupported or invalid image")))?;
 
-    fs::copy(source_path, output_path)
+    let target_path = match source_path.extension().and_then(|e| e.to_str()) {
+        Some(ext) if !ext.trim().is_empty() => output_path.with_extension(ext.to_ascii_lowercase()),
+        _ => output_path.to_path_buf(),
+    };
+
+    fs::copy(source_path, &target_path)
         .map_err(|err| format!("{}: {err}", gettext("Failed to prepare photo")))?;
-    Ok(())
+
+    Ok(target_path)
 }

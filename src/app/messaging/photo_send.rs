@@ -10,7 +10,7 @@ use crate::app::media::{
 };
 use crate::app::state::ApplicationState;
 use crate::i18n::gettext_format;
-use crate::telegram::attachments::prepare_photo_as_jpeg;
+use crate::telegram::attachments::prepare_photo;
 use crate::telegram::client::Client;
 
 pub(super) fn spawn_prepared_photo_send(
@@ -67,8 +67,8 @@ pub(super) fn spawn_prepared_photo_send(
     let spawn_result = thread::Builder::new()
         .name("adwagram-photo-prepare".to_owned())
         .spawn(move || {
-            let result = prepare_photo_as_jpeg(Path::new(&source), &destination).and_then(|()| {
-                set_photo_request_path(&mut request, &destination)?;
+            let result = prepare_photo(Path::new(&source), &destination).and_then(|prepared_path| {
+                set_photo_request_path(&mut request, &prepared_path)?;
                 worker_client.send(request)
             });
             let _ = worker_sender.send_blocking(result);

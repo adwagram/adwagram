@@ -10,6 +10,7 @@ use crate::telegram::messages::{MessageItem, MessageStatus};
 
 use super::photo::{build_photo_widgets, update_photo_display};
 use super::video::{build_video_widgets, update_video_display};
+use super::document::{build_document_widgets, update_document_display};
 use super::message_actions::build_message_action_menu;
 use super::MessageActionHandler;
 
@@ -31,6 +32,14 @@ pub(super) struct MessageRow {
     pub(super) video_open_button: gtk4::Button,
     pub(super) video_cancel_button: gtk4::Button,
     pub(super) video_path: Rc<RefCell<Option<String>>>,
+    pub(super) document_container: GtkBox,
+    pub(super) document_preview: Picture,
+    pub(super) document_badge: GtkBox,
+    pub(super) document_badge_icon: gtk4::Image,
+    pub(super) document_badge_label: Label,
+    pub(super) document_title: Label,
+    pub(super) document_meta: Label,
+    pub(super) document_path: Rc<RefCell<Option<String>>>,
     pub(super) current_message: Rc<RefCell<MessageItem>>,
     pub(super) edited: Label,
     pub(super) status: Option<Label>,
@@ -125,8 +134,10 @@ pub(super) fn build_message_bubble(
         action_handler.clone(),
         &active_video_downloads,
     );
+    let document_widgets = build_document_widgets();
     bubble.append(&photo_widgets.container);
     bubble.append(&video_widgets.container);
+    bubble.append(&document_widgets.container);
     bubble.append(&text);
 
     let row = MessageRow {
@@ -146,12 +157,21 @@ pub(super) fn build_message_bubble(
         video_open_button: video_widgets.open_button,
         video_cancel_button: video_widgets.cancel_button,
         video_path: video_widgets.path,
+        document_container: document_widgets.container,
+        document_preview: document_widgets.preview,
+        document_badge: document_widgets.badge,
+        document_badge_icon: document_widgets.badge_icon,
+        document_badge_label: document_widgets.badge_label,
+        document_title: document_widgets.title,
+        document_meta: document_widgets.meta,
+        document_path: document_widgets.path,
         current_message,
         edited: Label::new(None),
         status: None,
     };
     update_photo_display(&row, message);
     update_video_display(&row, message, &active_video_downloads);
+    update_document_display(&row, message);
 
     let metadata = GtkBox::new(Orientation::Horizontal, 6);
     metadata.set_halign(Align::End);
@@ -244,7 +264,7 @@ pub(super) fn set_reply_reference(
 }
 
 pub(super) fn set_message_text(label: &Label, message: &MessageItem) {
-    if message.photo.is_some() || message.video.is_some() {
+    if message.photo.is_some() || message.video.is_some() || message.document.is_some() {
         label.remove_css_class("emoji-only");
         let caption = message.caption.as_deref().filter(|c| !c.trim().is_empty());
         label.set_text(caption.unwrap_or_default());
