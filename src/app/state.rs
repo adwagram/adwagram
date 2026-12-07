@@ -9,8 +9,10 @@ use crate::telegram::accounts::AccountManager;
 use crate::telegram::client::{Client, TdlibRuntime};
 use crate::telegram::messages::MessageStore;
 use crate::telegram::models::ChatStore;
+use crate::ui::chat_view::MessageActionMenuLayout;
 use crate::ui::login_wizard::LoginWizard;
 use crate::ui::window::MainView;
+use crate::app::settings::SharedSettings;
 
 pub(crate) const THUMBNAIL_DOWNLOAD_PRIORITY: i32 = 32;
 pub(crate) const VIDEO_DOWNLOAD_PRIORITY: i32 = 16;
@@ -75,10 +77,12 @@ pub(crate) struct ApplicationState {
     pub(crate) wizard_account_id: RefCell<Option<String>>,
     pub(crate) send_on_enter: Rc<Cell<bool>>,
     pub(crate) hide_notification_content: Rc<Cell<bool>>,
+    pub(crate) message_action_layout: Rc<Cell<MessageActionMenuLayout>>,
+    pub(crate) settings: SharedSettings,
 }
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub(crate) enum ChatAvatarTarget {
-        Chat(i64),
-        User(i64),
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChatAvatarTarget {
+    Chat(i64),
+    User(i64),
+}

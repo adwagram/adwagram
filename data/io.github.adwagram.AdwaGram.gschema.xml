@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="io.github.adwagram.AdwaGram" path="/io/github/adwagram/AdwaGram/">
+    <key name="send-on-enter" type="b">
+      <default>true</default>
+      <summary>Send messages by pressing Enter</summary>
+    </key>
+    <key name="hide-notification-content" type="b">
+      <default>false</default>
+      <summary>Hide message content in desktop notifications</summary>
+    </key>
+    <key name="message-action-layout" type="s">
+      <default>'vertical'</default>
+      <summary>Message action menu layout</summary>
+      <description>Allowed values: 'vertical' or 'horizontal_icons'.</description>
+    </key>
+  </schema>
+</schemalist>

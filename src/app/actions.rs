@@ -11,6 +11,7 @@ use crate::app::notifications::notification_id;
 use crate::app::state::ApplicationState;
 use crate::i18n::gettext;
 use crate::ui;
+use crate::ui::chat_view::MessageActionMenuLayout;
 
 pub(crate) const APP_ID: &str = "io.github.adwagram.AdwaGram";
 
@@ -65,6 +66,12 @@ pub(crate) fn register_actions(
                 })
                 .unwrap_or(false)
         });
+        let weak_state = Rc::downgrade(&state);
+        let on_layout_changed: Rc<dyn Fn(MessageActionMenuLayout)> = Rc::new(move |next_layout| {
+            if let Some(state) = weak_state.upgrade() {
+                state.main_view.set_action_menu_layout(next_layout);
+            }
+        });
 
         ui::preferences::present(
             &app,
@@ -78,6 +85,9 @@ pub(crate) fn register_actions(
             },
             state.send_on_enter.clone(),
             state.hide_notification_content.clone(),
+            state.message_action_layout.clone(),
+            state.settings.clone(),
+            Some(on_layout_changed),
         );
     });
     app.add_action(&preferences);
@@ -112,7 +122,8 @@ pub(crate) fn register_actions(
     });
     app.add_action(&open_chat);
 
-    let switch_account = gio::SimpleAction::new("switch-account", Some(&String::static_variant_type()));
+    let switch_account =
+        gio::SimpleAction::new("switch-account", Some(&String::static_variant_type()));
     let state_for_switch = state_slot.clone();
     switch_account.connect_activate(move |_, parameter| {
         let Some(account_id) = parameter.and_then(|param| param.get::<String>()) else {

@@ -10,8 +10,10 @@ use libadwaita::{
 };
 
 use crate::app::accounts::load_avatar_texture;
+use crate::app::settings::SharedSettings;
 use crate::i18n::gettext;
 use crate::telegram::accounts::AccountManager;
+use crate::ui::chat_view::MessageActionMenuLayout;
 
 pub type DisconnectHandler = Rc<dyn Fn(String, Rc<dyn Fn()>) -> bool>;
 pub type LogoutPendingHandler = Rc<dyn Fn(&str) -> bool>;
@@ -30,6 +32,9 @@ pub fn present(
     actions: AccountActions,
     send_on_enter: Rc<Cell<bool>>,
     hide_notification_content: Rc<Cell<bool>>,
+    message_action_layout: Rc<Cell<MessageActionMenuLayout>>,
+    settings: SharedSettings,
+    on_action_menu_layout_changed: Option<Rc<dyn Fn(MessageActionMenuLayout)>>,
 ) {
     let AccountActions {
         activate: on_activate,
@@ -95,6 +100,38 @@ pub fn present(
     });
     appearance_group.add(&theme_row);
 
+    let action_menu_row = ActionRow::builder()
+        .title(gettext("Message action menu layout"))
+        .subtitle(gettext(
+            "Choose between a vertical list or compact horizontal icons.",
+        ))
+        .build();
+    let vertical_label = gettext("Vertical");
+    let horizontal_icons_label = gettext("Horizontal icons");
+    let action_menu_model = StringList::new(&[&vertical_label, &horizontal_icons_label]);
+    let action_menu_selector = DropDown::new(Some(action_menu_model), None::<gtk4::Expression>);
+    action_menu_selector.set_valign(gtk4::Align::Center);
+    action_menu_selector.set_selected(match message_action_layout.get() {
+        MessageActionMenuLayout::Vertical => 0,
+        MessageActionMenuLayout::HorizontalIcons => 1,
+    });
+    action_menu_row.add_suffix(&action_menu_selector);
+    action_menu_row.set_activatable_widget(Some(&action_menu_selector));
+    let layout_for_row = message_action_layout;
+    let settings_for_layout = settings.clone();
+    action_menu_selector.connect_selected_notify(move |selector| {
+        let next_layout = match selector.selected() {
+            1 => MessageActionMenuLayout::HorizontalIcons,
+            _ => MessageActionMenuLayout::Vertical,
+        };
+        layout_for_row.set(next_layout);
+        settings_for_layout.borrow().set_message_action_layout(next_layout);
+        if let Some(on_changed) = &on_action_menu_layout_changed {
+            on_changed(next_layout);
+        }
+    });
+    appearance_group.add(&action_menu_row);
+
     let enter_row = SwitchRow::builder()
         .title(gettext("Send messages by pressing Enter"))
         .subtitle(gettext(
@@ -103,8 +140,11 @@ pub fn present(
         .active(send_on_enter.get())
         .build();
     let send_on_enter_for_row = send_on_enter;
+    let settings_for_enter = settings.clone();
     enter_row.connect_active_notify(move |row| {
-        send_on_enter_for_row.set(row.is_active());
+        let active = row.is_active();
+        send_on_enter_for_row.set(active);
+        settings_for_enter.borrow().set_send_on_enter(active);
     });
     appearance_group.add(&enter_row);
 
@@ -116,7 +156,9 @@ pub fn present(
         .active(hide_notification_content.get())
         .build();
     privacy_row.connect_active_notify(move |row| {
-        hide_notification_content.set(row.is_active());
+        let active = row.is_active();
+        hide_notification_content.set(active);
+        settings.borrow().set_hide_notification_content(active);
     });
     appearance_group.add(&privacy_row);
 

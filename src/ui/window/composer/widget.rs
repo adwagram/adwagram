@@ -20,6 +20,32 @@ pub(in crate::ui::window) fn build_message_composer(
     input_box.set_margin_start(12);
     input_box.set_margin_end(12);
 
+    let emoji_button = Button::builder()
+    .icon_name("face-smile-symbolic")
+        .tooltip_text(gettext("Insert emoji"))
+        .focus_on_click(false)
+        .valign(gtk4::Align::Center)
+        .build();
+    emoji_button.add_css_class("flat");
+    set_accessible_metadata(
+        &emoji_button,
+        &gettext("Insert emoji"),
+        &gettext("Open the emoji picker to insert an emoji at the cursor position"),
+        true,
+    );
+    
+    let message_entry = Entry::builder()
+    .placeholder_text(gettext("Write a message..."))
+        .hexpand(true)
+        .valign(gtk4::Align::Center)
+        .build();
+    set_accessible_metadata(
+        &message_entry,
+        &gettext("Message text"),
+        &gettext("Write a message to send in the selected conversation"),
+        false,
+    );
+
     let attachment_button = Button::builder()
         .icon_name("mail-attachment-symbolic")
         .tooltip_text(gettext("Attach a file"))
@@ -31,32 +57,6 @@ pub(in crate::ui::window) fn build_message_composer(
         &gettext("Attach a file"),
         &gettext("Choose a file to attach to this message"),
         false,
-    );
-
-    let message_entry = Entry::builder()
-        .placeholder_text(gettext("Write a message..."))
-        .hexpand(true)
-        .valign(gtk4::Align::Center)
-        .build();
-    set_accessible_metadata(
-        &message_entry,
-        &gettext("Message text"),
-        &gettext("Write a message to send in the selected conversation"),
-        false,
-    );
-
-    let emoji_button = Button::builder()
-        .icon_name("face-smile-symbolic")
-        .tooltip_text(gettext("Insert emoji"))
-        .focus_on_click(false)
-        .valign(gtk4::Align::Center)
-        .build();
-    emoji_button.add_css_class("flat");
-    set_accessible_metadata(
-        &emoji_button,
-        &gettext("Insert emoji"),
-        &gettext("Open the emoji picker to insert an emoji at the cursor position"),
-        true,
     );
 
     let send_button = Button::builder()
@@ -192,9 +192,9 @@ pub(in crate::ui::window) fn build_message_composer(
         attach_button_for_cancel.set_sensitive(!attachment_for_cancel.is_visible());
     });
 
-    input_box.append(&attachment_button);
-    input_box.append(&message_entry);
     input_box.append(&emoji_button);
+    input_box.append(&message_entry);
+    input_box.append(&attachment_button);
     input_box.append(&send_button);
 
     let widget = GtkBox::new(Orientation::Vertical, 0);

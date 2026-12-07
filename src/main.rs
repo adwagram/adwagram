@@ -18,6 +18,7 @@ use app::chats::{handle_chat_search, handle_chat_selection};
 use app::history::request_older_history;
 use app::messaging::{handle_message_action, send_message};
 use app::notifications::withdraw_chat_notification;
+use app::settings::AppSettings;
 use app::state::ApplicationState;
 use i18n::gettext;
 use telegram::accounts::AccountManager;
@@ -115,9 +116,16 @@ fn main() -> glib::ExitCode {
             }
         };
 
-        let send_on_enter = Rc::new(Cell::new(true));
-        let hide_notification_content = Rc::new(Cell::new(false));
+        let settings = Rc::new(RefCell::new(AppSettings::new()));
+        let send_on_enter = Rc::new(Cell::new(settings.borrow().send_on_enter()));
+        let hide_notification_content =
+            Rc::new(Cell::new(settings.borrow().hide_notification_content()));
+        let initial_layout = settings.borrow().message_action_layout();
+        let message_action_layout = Rc::new(Cell::new(initial_layout));
+
         let main_view = ui::window::build_main_view(send_on_enter.clone());
+        main_view.set_action_menu_layout(initial_layout);
+
         let window = ApplicationWindow::builder()
             .application(app)
             .title("AdwaGram")
@@ -157,6 +165,8 @@ fn main() -> glib::ExitCode {
             wizard_account_id: RefCell::new(None),
             send_on_enter,
             hide_notification_content,
+            message_action_layout,
+            settings,
         });
         register_notification_hooks(app, Rc::downgrade(&state_slot), &state);
 

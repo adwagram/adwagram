@@ -8,22 +8,22 @@ use gtk4::{ListBox, PolicyType, ScrolledWindow};
 use libadwaita::glib;
 
 use crate::telegram::messages::MessageItem;
+pub use message_actions::MessageActionMenuLayout;
 
-mod photo;
-mod video;
 mod document;
 mod message_actions;
 mod message_list;
+mod photo;
+mod video;
 
-use photo::update_photo_display;
-use video::update_video_display;
 use document::update_document_display;
 use message_list::{
     build_message_bubble, is_emoji_only, set_message_text, set_reply_reference, status_text,
     MessageRow,
 };
+use photo::update_photo_display;
+use video::update_video_display;
 
-//const INITIAL_REVEAL_DELAY_MS: u64 = 180;
 const BOTTOM_SETTLE_DELAY_MS: u64 = 180;
 
 type LoadOlderHandler = Rc<dyn Fn()>;
@@ -49,6 +49,7 @@ pub struct ChatView {
     active_video_downloads: Rc<RefCell<HashSet<i64>>>,
     load_older_handler: Rc<RefCell<Option<LoadOlderHandler>>>,
     message_action_handler: Rc<RefCell<Option<MessageActionHandler>>>,
+    action_menu_layout: Rc<Cell<MessageActionMenuLayout>>,
     suppress_scroll_handler: Rc<Cell<usize>>,
     awaiting_initial_messages: Rc<Cell<bool>>,
     scroll_generation: Rc<Cell<u64>>,
@@ -99,6 +100,7 @@ pub fn build_chat_view() -> ChatView {
         active_video_downloads: Rc::new(RefCell::new(HashSet::new())),
         load_older_handler,
         message_action_handler: Rc::new(RefCell::new(None)),
+        action_menu_layout: Rc::new(Cell::new(MessageActionMenuLayout::default())),
         suppress_scroll_handler,
         awaiting_initial_messages: Rc::new(Cell::new(false)),
         scroll_generation: Rc::new(Cell::new(0)),
@@ -118,6 +120,71 @@ impl ChatView {
         F: Fn(MessageAction, MessageItem) + 'static,
     {
         *self.message_action_handler.borrow_mut() = Some(Rc::new(handler));
+    }
+
+    pub fn set_action_menu_layout(&self, layout: MessageActionMenuLayout) {
+        if self.action_menu_layout.get() == layout {
+            return;
+        }
+        self.action_menu_layout.set(layout);
+        self.rebuild_existing_rows();
+    }
+
+    pub fn action_menu_layout(&self) -> MessageActionMenuLayout {
+        self.action_menu_layout.get()
+    }
+
+    fn rebuild_existing_rows(&self) {
+        let mut ordered_messages: Vec<(i32, MessageItem)> = self
+            .message_rows
+            .borrow()
+            .values()
+            .filter_map(|row| {
+                row_index_in_list(&self.message_list, &row.widget)
+                    .map(|idx| (idx, row.current_message.borrow().clone()))
+            })
+            .collect();
+        if ordered_messages.is_empty() {
+            return;
+        }
+        ordered_messages.sort_by_key(|(idx, _)| *idx);
+
+        let adjustment = self.widget.vadjustment();
+        let previous_value = adjustment.value();
+        let previous_upper = adjustment.upper();
+        let previous_bottom = (previous_upper - adjustment.page_size()).max(adjustment.lower());
+        let was_at_bottom = previous_bottom - previous_value <= 48.0;
+
+        self.suppress_scroll_handler
+            .set(self.suppress_scroll_handler.get().saturating_add(1));
+        self.clear_rows();
+
+        let action_handler = self.message_action_handler.borrow().clone();
+        let menu_layout = self.action_menu_layout.get();
+        let mut rows = self.message_rows.borrow_mut();
+
+        for (index, (_, message)) in ordered_messages.into_iter().enumerate() {
+            let key = (message.chat_id, message.id);
+            let built = build_message_bubble(
+                &message,
+                action_handler.clone(),
+                self.active_video_downloads.clone(),
+                menu_layout,
+            );
+            self.message_list.insert(&built.widget, index as i32);
+            rows.insert(key, built);
+        }
+        drop(rows);
+
+        let suppress = self.suppress_scroll_handler.clone();
+        glib::idle_add_local_once(move || {
+            if was_at_bottom {
+                scroll_to_bottom(&adjustment);
+            } else {
+                restore_scroll_position(&adjustment, previous_value, previous_upper);
+            }
+            suppress.set(suppress.get().saturating_sub(1));
+        });
     }
 
     pub fn mark_video_download_stopped(&self, file_id: i64) {
@@ -213,6 +280,7 @@ impl ChatView {
 
         let mut ordered_rows: Vec<MessageRow> = Vec::with_capacity(messages.len());
         let action_handler = self.message_action_handler.borrow().clone();
+        let menu_layout = self.action_menu_layout.get();
 
         for message in messages {
             let key = (message.chat_id, message.id);
@@ -231,6 +299,7 @@ impl ChatView {
                     message,
                     action_handler.clone(),
                     self.active_video_downloads.clone(),
+                    menu_layout,
                 );
                 rows.insert(key, built.clone());
                 built
@@ -307,6 +376,7 @@ impl ChatView {
         let mut insert_index: i32 = 0;
         let mut inserted_any = false;
         let action_handler = self.message_action_handler.borrow().clone();
+        let menu_layout = self.action_menu_layout.get();
 
         for message in messages {
             let key = (message.chat_id, message.id);
@@ -330,6 +400,7 @@ impl ChatView {
                 message,
                 action_handler.clone(),
                 self.active_video_downloads.clone(),
+                menu_layout,
             );
             self.message_list.insert(&row.widget, insert_index);
             rows.insert(key, row);

@@ -8,10 +8,10 @@ use gtk4::{Align, Box as GtkBox, Label, ListBoxRow, Orientation, Picture};
 use crate::i18n::gettext;
 use crate::telegram::messages::{MessageItem, MessageStatus};
 
+use super::document::{build_document_widgets, update_document_display};
+use super::message_actions::{build_message_action_menu, MessageActionMenuLayout};
 use super::photo::{build_photo_widgets, update_photo_display};
 use super::video::{build_video_widgets, update_video_display};
-use super::document::{build_document_widgets, update_document_display};
-use super::message_actions::build_message_action_menu;
 use super::MessageActionHandler;
 
 #[derive(Clone)]
@@ -63,6 +63,7 @@ pub(super) fn build_message_bubble(
     message: &MessageItem,
     action_handler: Option<MessageActionHandler>,
     active_video_downloads: Rc<RefCell<HashSet<i64>>>,
+    action_menu_layout: MessageActionMenuLayout,
 ) -> MessageRow {
     let row = ListBoxRow::new();
     row.set_selectable(false);
@@ -192,7 +193,7 @@ pub(super) fn build_message_bubble(
     metadata.append(&time);
 
     if let Some(action_handler) = action_handler {
-        let menu_button = build_message_action_menu(message, &action_handler);
+        let menu_button = build_message_action_menu(message, &action_handler, action_menu_layout);
         metadata.append(&menu_button);
     }
     bubble.append(&metadata);

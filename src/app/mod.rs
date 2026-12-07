@@ -8,3 +8,4 @@ pub(crate) mod replies;
 pub(crate) mod state;
 pub(crate) mod updates;
 pub(crate) mod notifications;
+pub(crate) mod settings;

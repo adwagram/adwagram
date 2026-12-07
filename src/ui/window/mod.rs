@@ -13,7 +13,7 @@ use crate::telegram::messages::MessageItem;
 use crate::telegram::models::ChatItem;
 
 use super::chat_row::install_css;
-use super::chat_view::{build_chat_view, ChatView, MessageAction};
+use super::chat_view::{build_chat_view, ChatView, MessageAction, MessageActionMenuLayout};
 
 mod account_switcher;
 mod attachments;
@@ -225,6 +225,10 @@ impl MainView {
         F: Fn(MessageAction, MessageItem) + 'static,
     {
         *self.message_action_handler.borrow_mut() = Some(Rc::new(handler));
+    }
+
+    pub fn set_action_menu_layout(&self, layout: MessageActionMenuLayout) {
+        self.conversation.chat_view.set_action_menu_layout(layout);
     }
 
     pub fn mark_video_download_stopped(&self, file_id: i64) {
