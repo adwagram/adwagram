@@ -5,11 +5,10 @@ mod ui;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 
-use gtk4::gio::{self, prelude::*};
-use gtk4::glib::{self, VariantTy};
-use libadwaita::prelude::*;
+use gtk4::prelude::*;
+use libadwaita::glib;
 use libadwaita::{Application, ApplicationWindow};
 
 use app::accounts::{show_account, start_account};
@@ -24,42 +23,7 @@ use i18n::gettext;
 use telegram::accounts::AccountManager;
 use telegram::client::TdlibRuntime;
 
-fn register_notification_hooks(
-    app: &Application,
-    state_slot: Weak<RefCell<Option<Rc<ApplicationState>>>>,
-    state: &Rc<ApplicationState>,
-) {
-    let open_chat_action = gio::SimpleAction::new(
-        "open-chat",
-        Some(VariantTy::new("(sx)").expect("valid (account_id, chat_id) variant type")),
-    );
-    let slot_for_action = state_slot.clone();
-    open_chat_action.connect_activate(move |_, param| {
-        let Some(slot) = slot_for_action.upgrade() else {
-            return;
-        };
-        let Some(state) = slot.borrow().as_ref().cloned() else {
-            return;
-        };
-        let Some((account_id, chat_id)) = param.and_then(|value| value.get::<(String, i64)>())
-        else {
-            return;
-        };
-        state.window.present();
-        withdraw_chat_notification(state.app.upcast_ref(), &account_id, chat_id);
-        if state.main_view.select_chat(chat_id) {
-            let title = state
-                .sessions
-                .borrow()
-                .get(&account_id)
-                .and_then(|session| session.chat_store.get(chat_id))
-                .map(|chat| chat.title.clone())
-                .unwrap_or_default();
-            handle_chat_selection(&state, Some((chat_id, title)));
-        }
-    });
-    app.add_action(&open_chat_action);
-
+fn register_notification_hooks(state: &Rc<ApplicationState>) {
     let weak_state = Rc::downgrade(state);
     state.window.connect_is_active_notify(move |window| {
         if !window.is_active() {
@@ -168,7 +132,7 @@ fn main() -> glib::ExitCode {
             message_action_layout,
             settings,
         });
-        register_notification_hooks(app, Rc::downgrade(&state_slot), &state);
+        register_notification_hooks(&state);
 
         let weak_state = Rc::downgrade(&state);
         state.main_view.set_chat_selected_handler(move |selection| {

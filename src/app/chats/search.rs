@@ -5,6 +5,18 @@ use serde_json::{json, Value};
 
 use crate::app::state::ApplicationState;
 
+pub(crate) fn parse_search_request_generation(request: &str) -> Option<(bool, u64)> {
+    let (is_server, generation) =
+        if let Some(generation) = request.strip_prefix("adwagram-search-local:") {
+            (false, generation)
+        } else if let Some(generation) = request.strip_prefix("adwagram-search-server:") {
+            (true, generation)
+        } else {
+            return None;
+        };
+    generation.parse::<u64>().ok().map(|gen| (is_server, gen))
+}
+
 pub(crate) fn is_current_search_request(
     state: &Rc<ApplicationState>,
     account_id: &str,
@@ -14,11 +26,7 @@ pub(crate) fn is_current_search_request(
     let Some(session) = sessions.get(account_id) else {
         return false;
     };
-    if let Some(generation) = request
-        .strip_prefix("adwagram-search-local:")
-        .or_else(|| request.strip_prefix("adwagram-search-server:"))
-        .and_then(|generation| generation.parse::<u64>().ok())
-    {
+    if let Some((_, generation)) = parse_search_request_generation(request) {
         return generation == session.search_generation;
     }
     request
@@ -169,18 +177,11 @@ pub(crate) fn process_search_chats_response(
     account_id: &str,
     update: &Value,
 ) {
-    let Some(extra) = update.get("@extra").and_then(Value::as_str) else {
-        return;
-    };
-    let (is_server, generation) =
-        if let Some(generation) = extra.strip_prefix("adwagram-search-local:") {
-            (false, generation)
-        } else if let Some(generation) = extra.strip_prefix("adwagram-search-server:") {
-            (true, generation)
-        } else {
-            return;
-        };
-    let Some(generation) = generation.parse::<u64>().ok() else {
+    let Some((is_server, generation)) = update
+        .get("@extra")
+        .and_then(Value::as_str)
+        .and_then(parse_search_request_generation)
+    else {
         return;
     };
     let Some(chat_ids) = update.get("chat_ids").and_then(Value::as_array) else {

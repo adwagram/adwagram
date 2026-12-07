@@ -1,6 +1,7 @@
 use serde_json::Value;
 
 use crate::i18n::gettext;
+use crate::telegram::helpers::extract_emoji;
 
 pub(crate) fn message_preview(message: Option<&Value>) -> String {
     message
@@ -30,14 +31,9 @@ pub(crate) fn message_content_preview(content: Option<&Value>) -> String {
     }
 
     match content.get("@type").and_then(Value::as_str) {
-        Some("messageAnimatedEmoji") => content
-            .get("emoji")
-            .or_else(|| content.pointer("/animated_emoji/sticker/emoji"))
-            .or_else(|| content.pointer("/sticker/emoji"))
-            .and_then(Value::as_str)
-            .filter(|emoji| !emoji.trim().is_empty())
-            .map(str::to_owned)
-            .unwrap_or_else(|| gettext("Emoji")),
+        Some("messageAnimatedEmoji") => {
+            extract_emoji(content).unwrap_or_else(|| gettext("Emoji"))
+        }
         Some("messageAnimation") => gettext("Animation"),
         Some("messageAudio") => gettext("Audio"),
         Some("messageCall") => gettext("Call"),

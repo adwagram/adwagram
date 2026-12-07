@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use crate::i18n::gettext;
+use crate::telegram::helpers::{extract_emoji, non_empty_trimmed_string};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MessageStatus {
@@ -138,8 +139,8 @@ impl MessageItem {
             .filter(|&cid| cid != 0)
             .or_else(|| reply_to_message_id.map(|_| chat_id));
 
-        let reply_to_text = non_empty_trimmed_str(raw.pointer("/reply_to/quote/text/text"))
-            .or_else(|| non_empty_trimmed_str(raw.pointer("/reply_to/quote_text/text")));
+        let reply_to_text = non_empty_trimmed_string(raw.pointer("/reply_to/quote/text/text"))
+            .or_else(|| non_empty_trimmed_string(raw.pointer("/reply_to/quote_text/text")));
 
         let reply_to_sender_id = raw
             .pointer("/reply_to/origin/sender_user_id")
@@ -147,7 +148,7 @@ impl MessageItem {
         let reply_to_sender = reply_to_sender_id
             .and_then(|uid| user_names.get(&uid))
             .cloned()
-            .or_else(|| non_empty_trimmed_str(raw.pointer("/reply_to/origin/sender_name")));
+            .or_else(|| non_empty_trimmed_string(raw.pointer("/reply_to/origin/sender_name")));
 
         let content = raw.get("content")?;
         let mut item = Self {
@@ -216,10 +217,10 @@ impl MessageItem {
                     .map(|d| d.file_name.clone())
                     .unwrap_or_else(|| gettext("Document"));
                 self.text = caption.unwrap_or(fallback_label);
-                self.document = parse_document_content(content);
+                self.document = doc;
             }
             "messageAnimatedEmoji" => {
-                self.text = extract_animated_emoji(content).unwrap_or_else(|| gettext("Emoji"));
+                self.text = extract_emoji(content).unwrap_or_else(|| gettext("Emoji"));
             }
             other if other.starts_with("messageChat") => {
                 let mut ids = Vec::new();
@@ -243,30 +244,7 @@ impl MessageItem {
 }
 
 pub(super) fn extract_caption(content: &Value) -> Option<String> {
-    content
-        .pointer("/caption/text")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-}
-
-pub(super) fn extract_animated_emoji(content: &Value) -> Option<String> {
-    content
-        .get("emoji")
-        .or_else(|| content.pointer("/animated_emoji/sticker/emoji"))
-        .or_else(|| content.pointer("/sticker/emoji"))
-        .and_then(Value::as_str)
-        .filter(|emoji| !emoji.trim().is_empty())
-        .map(str::to_owned)
-}
-
-fn non_empty_trimmed_str(value: Option<&Value>) -> Option<String> {
-    value
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
+    non_empty_trimmed_string(content.pointer("/caption/text"))
 }
 
 fn i64_to_i32_clamped(value: i64) -> i32 {
@@ -279,39 +257,47 @@ fn i64_to_i32_clamped(value: i64) -> i32 {
     })
 }
 
+fn parse_tdlib_file(file: Option<&Value>) -> (i64, Option<String>, bool, bool) {
+    let file_id = file.and_then(|f| f.get("id")).and_then(Value::as_i64).unwrap_or(0);
+    let local_path = non_empty_trimmed_string(file.and_then(|f| f.pointer("/local/path")));
+    let is_downloading_active = file
+        .and_then(|f| f.pointer("/local/is_downloading_active"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let is_downloading_completed = file
+        .and_then(|f| f.pointer("/local/is_downloading_completed"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    (
+        file_id,
+        local_path,
+        is_downloading_active,
+        is_downloading_completed,
+    )
+}
+
 pub(super) fn parse_photo_content(content: &Value) -> Option<PhotoAttachment> {
     let sizes = content.pointer("/photo/sizes")?.as_array()?;
     let chosen = sizes
         .iter()
         .rev()
         .find(|size| {
-            let file = size.get("photo");
-            let completed = file
-                .and_then(|f| f.pointer("/local/is_downloading_completed"))
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let has_path =
-                non_empty_trimmed_str(file.and_then(|f| f.pointer("/local/path"))).is_some();
-            completed && has_path
+            let (_, path, _, completed) = parse_tdlib_file(size.get("photo"));
+            completed && path.is_some()
         })
         .or_else(|| sizes.last())?;
 
     let width = i64_to_i32_clamped(chosen.get("width").and_then(Value::as_i64).unwrap_or(0));
     let height = i64_to_i32_clamped(chosen.get("height").and_then(Value::as_i64).unwrap_or(0));
     let file = chosen.get("photo")?;
-    let file_id = file.get("id").and_then(Value::as_i64).unwrap_or(0);
-    let completed = file
-        .pointer("/local/is_downloading_completed")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let local_path = non_empty_trimmed_str(file.pointer("/local/path"));
+    let (file_id, local_path, _, is_downloading_completed) = parse_tdlib_file(Some(file));
 
     Some(PhotoAttachment {
         file_id,
         width,
         height,
         local_path,
-        is_downloading_completed: completed,
+        is_downloading_completed,
     })
 }
 
@@ -325,27 +311,14 @@ pub(super) fn parse_video_content(content: &Value) -> Option<VideoAttachment> {
     );
     let width = i64_to_i32_clamped(video_obj.get("width").and_then(Value::as_i64).unwrap_or(0));
     let height = i64_to_i32_clamped(video_obj.get("height").and_then(Value::as_i64).unwrap_or(0));
-    let mime_type = non_empty_trimmed_str(video_obj.get("mime_type"))
+    let mime_type = non_empty_trimmed_string(video_obj.get("mime_type"))
         .unwrap_or_else(|| "video/mp4".to_owned());
 
-    let thumb_file = video_obj.pointer("/thumbnail/file");
-    let thumbnail_file_id = thumb_file
-        .and_then(|f| f.get("id"))
-        .and_then(Value::as_i64)
-        .filter(|&id| id > 0);
-    let thumbnail_path = non_empty_trimmed_str(thumb_file.and_then(|f| f.pointer("/local/path")));
+    let (raw_thumb_id, thumbnail_path, _, _) = parse_tdlib_file(video_obj.pointer("/thumbnail/file"));
+    let thumbnail_file_id = (raw_thumb_id > 0).then_some(raw_thumb_id);
 
-    let file = video_obj.get("video");
-    let file_id = file.and_then(|f| f.get("id")).and_then(Value::as_i64).unwrap_or(0);
-    let is_downloading_active = file
-        .and_then(|f| f.pointer("/local/is_downloading_active"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let is_downloading_completed = file
-        .and_then(|f| f.pointer("/local/is_downloading_completed"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let local_path = non_empty_trimmed_str(file.and_then(|f| f.pointer("/local/path")));
+    let (file_id, local_path, is_downloading_active, is_downloading_completed) =
+        parse_tdlib_file(video_obj.get("video"));
 
     Some(VideoAttachment {
         file_id,
@@ -363,18 +336,13 @@ pub(super) fn parse_video_content(content: &Value) -> Option<VideoAttachment> {
 
 pub(super) fn parse_document_content(content: &Value) -> Option<DocumentAttachment> {
     let doc_obj = content.get("document")?;
-    let file_name = non_empty_trimmed_str(doc_obj.get("file_name"))
+    let file_name = non_empty_trimmed_string(doc_obj.get("file_name"))
         .unwrap_or_else(|| gettext("Document"));
-    let mime_type = non_empty_trimmed_str(doc_obj.get("mime_type"))
+    let mime_type = non_empty_trimmed_string(doc_obj.get("mime_type"))
         .unwrap_or_else(|| "application/octet-stream".to_owned());
 
-    let file = doc_obj.get("document");
-    let file_id = file.and_then(|f| f.get("id")).and_then(Value::as_i64).unwrap_or(0);
-    let is_downloading_completed = file
-        .and_then(|f| f.pointer("/local/is_downloading_completed"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let local_path = non_empty_trimmed_str(file.and_then(|f| f.pointer("/local/path")));
+    let (file_id, local_path, _, is_downloading_completed) =
+        parse_tdlib_file(doc_obj.get("document"));
 
     Some(DocumentAttachment {
         file_id,

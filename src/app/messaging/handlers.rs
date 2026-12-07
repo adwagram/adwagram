@@ -2,9 +2,12 @@ use std::rc::Rc;
 
 use serde_json::{json, Value};
 
-use crate::app::chats::{refresh_search_results, request_sender_users};
+use crate::app::chats::request_sender_users;
+use crate::app::helpers::{
+    existing_local_path, format_user_display_name, is_active_account, refresh_chats_and_search,
+    refresh_open_chat_view,
+};
 use crate::app::history::mark_messages_viewed;
-use crate::app::media::{request_photo_downloads, request_video_downloads};
 use crate::app::replies::request_missing_reply_messages;
 use crate::app::state::ApplicationState;
 
@@ -18,35 +21,7 @@ pub(super) fn process_user_response(
     let Some(user_id) = update.get("id").and_then(Value::as_i64) else {
         return;
     };
-    let name = [
-        update
-            .get("first_name")
-            .and_then(Value::as_str)
-            .unwrap_or_default(),
-        update
-            .get("last_name")
-            .and_then(Value::as_str)
-            .unwrap_or_default(),
-    ]
-    .into_iter()
-    .filter(|part| !part.is_empty())
-    .collect::<Vec<_>>()
-    .join(" ");
-    let name = if name.is_empty() {
-        update
-            .pointer("/usernames/active_usernames/0")
-            .and_then(Value::as_str)
-            .or_else(|| {
-                update
-                    .pointer("/usernames/editable_username")
-                    .and_then(Value::as_str)
-            })
-            .or_else(|| update.get("username").and_then(Value::as_str))
-            .filter(|username| !username.trim().is_empty())
-            .map(|username| format!("@{}", username.trim().trim_start_matches('@')))
-    } else {
-        Some(name)
-    };
+    let name = format_user_display_name(update);
     let (chat_id, messages, updated_chat_list) = {
         let mut sessions = state.sessions.borrow_mut();
         let Some(session) = sessions.get_mut(account_id) else {
@@ -74,16 +49,9 @@ pub(super) fn process_user_response(
             session.chat_store.ordered_chats(),
         )
     };
-    if state.active_account_id.borrow().as_str() == account_id {
-        state.main_view.set_chats(&updated_chat_list);
-        refresh_search_results(state, account_id);
-    }
+    refresh_chats_and_search(state, account_id, &updated_chat_list);
     if let Some(chat_id) = chat_id {
-        if state.active_account_id.borrow().as_str() == account_id {
-            state.main_view.set_messages(chat_id, &messages);
-            request_photo_downloads(state, account_id, &messages);
-            request_video_downloads(state, account_id, &messages);
-        }
+        refresh_open_chat_view(state, account_id, chat_id, &messages);
     }
 }
 
@@ -110,30 +78,24 @@ pub(super) fn process_message_content_update(
             content,
             &session.user_names,
         );
-        if let Some(photo_info) = message
+        if let Some((file_id, existing_local_path_val)) = message
             .as_ref()
-            .and_then(|message| message.photo.as_ref())
+            .and_then(|msg| msg.photo.as_ref())
             .map(|photo| (photo.file_id, photo.local_path.clone()))
         {
-            let (file_id, existing_local_path) = photo_info;
-            let has_valid_existing = existing_local_path
-                .as_deref()
-                .map(str::trim)
-                .filter(|p| !p.is_empty())
-                .is_some_and(|p| std::path::Path::new(p).exists());
-
-            if !has_valid_existing {
-                if let Some(path) = (file_id > 0)
+            if existing_local_path(existing_local_path_val.as_deref()).is_none() {
+                let fallback_path = (file_id > 0)
                     .then(|| session.downloaded_photo_paths.get(&file_id))
                     .flatten()
-                    .cloned()
+                    .and_then(|p| existing_local_path(Some(p.as_str())))
                     .or_else(|| {
                         session
                             .photo_paths_by_message_id
                             .get(&message_id)
-                            .and_then(|p| p.exists().then(|| p.to_str().map(str::to_owned)).flatten())
-                    })
-                {
+                            .and_then(|p| p.to_str())
+                            .and_then(|p| existing_local_path(Some(p)))
+                    });
+                if let Some(path) = fallback_path {
                     if file_id > 0 {
                         session
                             .downloaded_photo_paths
@@ -143,13 +105,13 @@ pub(super) fn process_message_content_update(
                         .message_store
                         .update_photo_file(file_id, &path)
                         .into_iter()
-                        .find(|message| message.chat_id == chat_id && message.id == message_id);
+                        .find(|msg| msg.chat_id == chat_id && msg.id == message_id);
                 }
             }
         }
         if let Some(file_id) = message
             .as_ref()
-            .and_then(|message| message.photo.as_ref())
+            .and_then(|msg| msg.photo.as_ref())
             .map(|photo| photo.file_id)
         {
             if let Some(path) = session.downloaded_photo_paths.get(&file_id) {
@@ -157,12 +119,12 @@ pub(super) fn process_message_content_update(
                     .message_store
                     .update_photo_file(file_id, path)
                     .into_iter()
-                    .find(|message| message.chat_id == chat_id && message.id == message_id);
+                    .find(|msg| msg.chat_id == chat_id && msg.id == message_id);
             }
         }
         if let Some(thumb_id) = message
             .as_ref()
-            .and_then(|message| message.video.as_ref())
+            .and_then(|msg| msg.video.as_ref())
             .and_then(|video| video.thumbnail_file_id)
         {
             if let Some(path) = session.downloaded_photo_paths.get(&thumb_id) {
@@ -170,7 +132,7 @@ pub(super) fn process_message_content_update(
                     .message_store
                     .update_video_file(thumb_id, path, true)
                     .into_iter()
-                    .find(|message| message.chat_id == chat_id && message.id == message_id);
+                    .find(|msg| msg.chat_id == chat_id && msg.id == message_id);
             }
         }
         let preview_updated = session
@@ -179,7 +141,7 @@ pub(super) fn process_message_content_update(
         let requested_users = message
             .as_ref()
             .into_iter()
-            .flat_map(|message| message.service_user_ids.iter().copied())
+            .flat_map(|msg| msg.service_user_ids.iter().copied())
             .filter(|user_id| {
                 !session.user_names.contains_key(user_id)
                     && session.requested_user_ids.insert(*user_id)
@@ -194,19 +156,17 @@ pub(super) fn process_message_content_update(
     };
     request_sender_users(state, account_id, requested_users);
 
-    if state.active_account_id.borrow().as_str() != account_id {
+    if !is_active_account(state, account_id) {
         return;
     }
     if is_open_chat {
         if let Some(message) = message.as_ref() {
             state.main_view.update_message(message);
-            request_photo_downloads(state, account_id, std::slice::from_ref(message));
-            request_video_downloads(state, account_id, std::slice::from_ref(message));
+            refresh_open_chat_view(state, account_id, chat_id, std::slice::from_ref(message));
         }
     }
     if let Some(chats) = updated_chats {
-        state.main_view.set_chats(&chats);
-        refresh_search_results(state, account_id);
+        refresh_chats_and_search(state, account_id, &chats);
     }
 }
 
@@ -240,10 +200,8 @@ pub(super) fn process_new_message(
     request_sender_users(state, account_id, requested_users);
     if let Some(messages) = messages {
         request_missing_reply_messages(state, account_id, &messages);
-        if state.active_account_id.borrow().as_str() == account_id {
-            request_photo_downloads(state, account_id, &messages);
-            request_video_downloads(state, account_id, &messages);
-            state.main_view.set_messages(chat_id, &messages);
+        if is_active_account(state, account_id) {
+            refresh_open_chat_view(state, account_id, chat_id, &messages);
             mark_messages_viewed(state, account_id, chat_id, vec![message.id]);
         }
     }
@@ -299,15 +257,14 @@ pub(super) fn process_deleted_messages(
             last_message_deleted.then(|| session.chat_store.ordered_chats()),
         )
     };
-    if state.active_account_id.borrow().as_str() == account_id {
+    if is_active_account(state, account_id) {
         if is_open_chat {
             state
                 .main_view
                 .remove_messages(chat_id, &deleted_message_ids);
         }
         if let Some(chats) = updated_chats {
-            state.main_view.set_chats(&chats);
-            refresh_search_results(state, account_id);
+            refresh_chats_and_search(state, account_id, &chats);
         }
     }
     if last_message_deleted {

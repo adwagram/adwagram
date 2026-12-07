@@ -1,12 +1,12 @@
 use std::env;
-use std::fs;
 use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
-use crate::i18n::{gettext, gettext_format};
+use crate::i18n::gettext;
 
 use super::client::ClientError;
+use super::helpers::ensure_dir;
 
 pub(crate) struct TdlibParameters {
     pub(crate) api_id: i32,
@@ -35,20 +35,8 @@ impl TdlibParameters {
             return Err(ClientError(gettext("TG_API_HASH cannot be empty")));
         }
 
-        fs::create_dir_all(&database_directory).map_err(|error| {
-            let path = database_directory.display().to_string();
-            ClientError(gettext_format(
-                "Could not create {path}: {error}",
-                &[("path", &path), ("error", &error.to_string())],
-            ))
-        })?;
-        fs::create_dir_all(&files_directory).map_err(|error| {
-            let path = files_directory.display().to_string();
-            ClientError(gettext_format(
-                "Could not create {path}: {error}",
-                &[("path", &path), ("error", &error.to_string())],
-            ))
-        })?;
+        ensure_dir(&database_directory).map_err(ClientError)?;
+        ensure_dir(&files_directory).map_err(ClientError)?;
 
         let system_language_code = env::var("LANG")
             .unwrap_or_else(|_| "en".into())

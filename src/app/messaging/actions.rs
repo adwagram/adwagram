@@ -2,10 +2,80 @@ use std::rc::Rc;
 
 use serde_json::json;
 
+use crate::app::helpers::is_active_account;
 use crate::app::state::{ApplicationState, THUMBNAIL_DOWNLOAD_PRIORITY};
 use crate::i18n::gettext;
-use crate::telegram::messages::{build_delete_messages_payload, MessageItem};
+use crate::telegram::client::Client;
+use crate::telegram::messages::{build_delete_messages_payload, MessageItem, VideoAttachment};
 use crate::ui::chat_view::MessageAction;
+
+fn active_downloadable_video(message: &MessageItem) -> Option<&VideoAttachment> {
+    message
+        .video
+        .as_ref()
+        .filter(|video| video.file_id > 0 && !video.is_downloading_completed)
+}
+
+fn start_video_download(
+    state: &Rc<ApplicationState>,
+    client: &Client,
+    account_id: &str,
+    video: &VideoAttachment,
+) {
+    let should_send = state
+        .sessions
+        .borrow_mut()
+        .get_mut(account_id)
+        .is_some_and(|session| session.requested_photo_file_ids.insert(video.file_id));
+    if !should_send {
+        return;
+    }
+    if let Err(error) = client.send(json!({
+        "@type": "downloadFile",
+        "@extra": format!("adwagram-photo-file:{}", video.file_id),
+        "file_id": video.file_id,
+        "priority": THUMBNAIL_DOWNLOAD_PRIORITY,
+        "offset": 0,
+        "limit": 0,
+        "synchronous": false
+    })) {
+        if let Some(session) = state.sessions.borrow_mut().get_mut(account_id) {
+            session.requested_photo_file_ids.remove(&video.file_id);
+        }
+        if is_active_account(state, account_id) {
+            state.main_view.mark_video_download_stopped(video.file_id);
+        }
+        eprintln!("Could not start video download: {error}");
+        state
+            .main_view
+            .show_toast(&gettext("Could not start video download."));
+    }
+}
+
+fn cancel_video_download(
+    state: &Rc<ApplicationState>,
+    client: &Client,
+    account_id: &str,
+    video: &VideoAttachment,
+) {
+    if let Some(session) = state.sessions.borrow_mut().get_mut(account_id) {
+        session.requested_photo_file_ids.remove(&video.file_id);
+    }
+    if is_active_account(state, account_id) {
+        state.main_view.mark_video_download_stopped(video.file_id);
+    }
+    if let Err(error) = client.send(json!({
+        "@type": "cancelDownloadFile",
+        "@extra": format!("adwagram-cancel-video:{}", video.file_id),
+        "file_id": video.file_id,
+        "only_if_pending": false
+    })) {
+        eprintln!("Could not cancel video download: {error}");
+        state
+            .main_view
+            .show_toast(&gettext("Could not cancel video download."));
+    }
+}
 
 pub(crate) fn handle_message_action(
     state: &Rc<ApplicationState>,
@@ -66,64 +136,13 @@ pub(crate) fn handle_message_action(
             }
         }
         MessageAction::DownloadVideo => {
-            let Some(video) = message.video.as_ref() else {
-                return;
-            };
-            if video.file_id <= 0 || video.is_downloading_completed {
-                return;
-            }
-            let should_send = state
-                .sessions
-                .borrow_mut()
-                .get_mut(&account_id)
-                .is_some_and(|session| session.requested_photo_file_ids.insert(video.file_id));
-            if !should_send {
-                return;
-            }
-            if let Err(error) = client.send(json!({
-                "@type": "downloadFile",
-                "@extra": format!("adwagram-photo-file:{}", video.file_id),
-                "file_id": video.file_id,
-                "priority": THUMBNAIL_DOWNLOAD_PRIORITY,
-                "offset": 0,
-                "limit": 0,
-                "synchronous": false
-            })) {
-                if let Some(session) = state.sessions.borrow_mut().get_mut(&account_id) {
-                    session.requested_photo_file_ids.remove(&video.file_id);
-                }
-                if state.active_account_id.borrow().as_str() == account_id {
-                    state.main_view.mark_video_download_stopped(video.file_id);
-                }
-                eprintln!("Could not start video download: {error}");
-                state
-                    .main_view
-                    .show_toast(&gettext("Could not start video download."));
+            if let Some(video) = active_downloadable_video(&message) {
+                start_video_download(state, &client, &account_id, video);
             }
         }
         MessageAction::CancelVideoDownload => {
-            let Some(video) = message.video.as_ref() else {
-                return;
-            };
-            if video.file_id <= 0 || video.is_downloading_completed {
-                return;
-            }
-            if let Some(session) = state.sessions.borrow_mut().get_mut(&account_id) {
-                session.requested_photo_file_ids.remove(&video.file_id);
-            }
-            if state.active_account_id.borrow().as_str() == account_id {
-                state.main_view.mark_video_download_stopped(video.file_id);
-            }
-            if let Err(error) = client.send(json!({
-                "@type": "cancelDownloadFile",
-                "@extra": format!("adwagram-cancel-video:{}", video.file_id),
-                "file_id": video.file_id,
-                "only_if_pending": false
-            })) {
-                eprintln!("Could not cancel video download: {error}");
-                state
-                    .main_view
-                    .show_toast(&gettext("Could not cancel video download."));
+            if let Some(video) = active_downloadable_video(&message) {
+                cancel_video_download(state, &client, &account_id, video);
             }
         }
         MessageAction::Delete => {}

@@ -10,6 +10,13 @@ fn attach_reply_to_message_id(payload: &mut Value, reply_to_message_id: Option<i
     }
 }
 
+fn with_extra(mut payload: Value, extra: Option<&str>) -> Value {
+    if let Some(extra) = extra {
+        payload["@extra"] = json!(extra);
+    }
+    payload
+}
+
 pub(crate) fn build_text_message_payload(
     chat_id: i64,
     text: &str,
@@ -28,10 +35,7 @@ pub(crate) fn build_text_message_payload(
         }
     });
     attach_reply_to_message_id(&mut payload, reply_to_message_id);
-    if let Some(extra) = extra {
-        payload["@extra"] = json!(extra);
-    }
-    payload
+    with_extra(payload, extra)
 }
 
 pub(crate) fn build_photo_message_payload(
@@ -58,10 +62,7 @@ pub(crate) fn build_photo_message_payload(
         }
     });
     attach_reply_to_message_id(&mut payload, reply_to_message_id);
-    if let Some(extra) = extra {
-        payload["@extra"] = json!(extra);
-    }
-    payload
+    with_extra(payload, extra)
 }
 
 pub(crate) fn build_edit_message_text_payload(
@@ -70,22 +71,21 @@ pub(crate) fn build_edit_message_text_payload(
     text: &str,
     extra: Option<&str>,
 ) -> Value {
-    let mut payload = json!({
-        "@type": "editMessageText",
-        "chat_id": chat_id,
-        "message_id": message_id,
-        "input_message_content": {
-            "@type": "inputMessageText",
-            "text": {
-                "@type": "formattedText",
-                "text": text
+    with_extra(
+        json!({
+            "@type": "editMessageText",
+            "chat_id": chat_id,
+            "message_id": message_id,
+            "input_message_content": {
+                "@type": "inputMessageText",
+                "text": {
+                    "@type": "formattedText",
+                    "text": text
+                }
             }
-        }
-    });
-    if let Some(extra) = extra {
-        payload["@extra"] = json!(extra);
-    }
-    payload
+        }),
+        extra,
+    )
 }
 
 pub(crate) fn build_delete_messages_payload(
@@ -94,16 +94,15 @@ pub(crate) fn build_delete_messages_payload(
     revoke: bool,
     extra: Option<&str>,
 ) -> Value {
-    let mut payload = json!({
-        "@type": "deleteMessages",
-        "chat_id": chat_id,
-        "message_ids": message_ids,
-        "revoke": revoke
-    });
-    if let Some(extra) = extra {
-        payload["@extra"] = json!(extra);
-    }
-    payload
+    with_extra(
+        json!({
+            "@type": "deleteMessages",
+            "chat_id": chat_id,
+            "message_ids": message_ids,
+            "revoke": revoke
+        }),
+        extra,
+    )
 }
 
 fn is_heic_or_heif(path: &str) -> bool {

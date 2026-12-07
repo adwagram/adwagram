@@ -1,9 +1,10 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use libadwaita::glib;
 
 use crate::i18n::{gettext, gettext_format};
+use crate::telegram::helpers::ensure_dir;
 
 use super::types::{AccountManager, AccountManagerError, AccountProfile, AccountStore};
 
@@ -19,20 +20,8 @@ impl AccountManager {
         data_directory: PathBuf,
         cache_directory: PathBuf,
     ) -> Result<Self, AccountManagerError> {
-        fs::create_dir_all(&data_directory).map_err(|error| {
-            let path = data_directory.display().to_string();
-            AccountManagerError(gettext_format(
-                "Could not create {path}: {error}",
-                &[("path", &path), ("error", &error.to_string())],
-            ))
-        })?;
-        fs::create_dir_all(&cache_directory).map_err(|error| {
-            let path = cache_directory.display().to_string();
-            AccountManagerError(gettext_format(
-                "Could not create {path}: {error}",
-                &[("path", &path), ("error", &error.to_string())],
-            ))
-        })?;
+        ensure_dir(&data_directory).map_err(AccountManagerError)?;
+        ensure_dir(&cache_directory).map_err(AccountManagerError)?;
 
         let store_path = data_directory.join("accounts.json");
         let mut store: AccountStore = match fs::read(&store_path) {
@@ -62,16 +51,10 @@ impl AccountManager {
                 "accounts.json contains an invalid account ID",
             )));
         }
-        let minimum_next_account_number = store
-            .accounts
-            .iter()
-            .filter_map(|account| account.id.strip_prefix("account_")?.parse::<u64>().ok())
-            .max()
-            .unwrap_or(0)
-            .max(max_account_directory_number(&data_directory)?)
-            .saturating_add(1);
-        if store.next_account_number < minimum_next_account_number {
-            store.next_account_number = minimum_next_account_number;
+
+        let minimum_next = next_account_number(&store.accounts, &data_directory)?;
+        if store.next_account_number < minimum_next {
+            store.next_account_number = minimum_next;
         }
 
         let mut manager = Self {
@@ -104,53 +87,36 @@ impl AccountManager {
     }
 
     pub fn create_account(&mut self) -> Result<AccountProfile, AccountManagerError> {
-        let previous_store = self.store.clone();
-        let next_number = self.store.next_account_number.max(
-            self.store
-                .accounts
-                .iter()
-                .filter_map(|account| account.id.strip_prefix("account_")?.parse::<u64>().ok())
-                .max()
-                .unwrap_or(0)
-                .max(max_account_directory_number(&self.data_directory)?)
-                .saturating_add(1),
-        );
-        self.store.next_account_number = next_number
-            .checked_add(1)
-            .ok_or_else(|| AccountManagerError(gettext("No account IDs are available")))?;
-        let profile = AccountProfile {
-            id: format!("account_{next_number}"),
-            display_name: gettext_format(
-                "Account {number}",
-                &[("number", &next_number.to_string())],
-            ),
-            username: None,
-            phone_number: None,
-            avatar_path: None,
-        };
-        self.store.accounts.push(profile.clone());
-        if self.store.active_account_id.is_none() {
-            self.store.active_account_id = Some(profile.id.clone());
-        }
-        self.save_or_restore(previous_store)?;
-        Ok(profile)
+        let minimum_next = next_account_number(&self.store.accounts, &self.data_directory)?;
+        self.mutate_store(|store| {
+            let next_number = store.next_account_number.max(minimum_next);
+            store.next_account_number = next_number
+                .checked_add(1)
+                .ok_or_else(|| AccountManagerError(gettext("No account IDs are available")))?;
+            let profile = AccountProfile {
+                id: format!("account_{next_number}"),
+                display_name: gettext_format(
+                    "Account {number}",
+                    &[("number", &next_number.to_string())],
+                ),
+                username: None,
+                phone_number: None,
+                avatar_path: None,
+            };
+            store.accounts.push(profile.clone());
+            if store.active_account_id.is_none() {
+                store.active_account_id = Some(profile.id.clone());
+            }
+            Ok(profile)
+        })
     }
 
     pub fn set_active(&mut self, account_id: &str) -> Result<(), AccountManagerError> {
-        if !self
-            .store
-            .accounts
-            .iter()
-            .any(|account| account.id == account_id)
-        {
-            return Err(AccountManagerError(gettext_format(
-                "Account not found: {account_id}",
-                &[("account_id", account_id)],
-            )));
-        }
-        let previous_store = self.store.clone();
-        self.store.active_account_id = Some(account_id.to_owned());
-        self.save_or_restore(previous_store)
+        self.ensure_account_exists(account_id)?;
+        self.mutate_store(|store| {
+            store.active_account_id = Some(account_id.to_owned());
+            Ok(())
+        })
     }
 
     pub fn update_identity(
@@ -160,24 +126,15 @@ impl AccountManager {
         username: Option<String>,
         phone_number: Option<String>,
     ) -> Result<(), AccountManagerError> {
-        let previous_store = self.store.clone();
-        let account = self
-            .store
-            .accounts
-            .iter_mut()
-            .find(|account| account.id == account_id)
-            .ok_or_else(|| {
-                AccountManagerError(gettext_format(
-                    "Account not found: {account_id}",
-                    &[("account_id", account_id)],
-                ))
-            })?;
-        if let Some(display_name) = display_name.filter(|name| !name.trim().is_empty()) {
-            account.display_name = display_name;
-        }
-        account.username = username.filter(|username| !username.trim().is_empty());
-        account.phone_number = phone_number;
-        self.save_or_restore(previous_store)
+        self.mutate_store(|store| {
+            let account = account_mut(store, account_id)?;
+            if let Some(display_name) = display_name.filter(|name| !name.trim().is_empty()) {
+                account.display_name = display_name;
+            }
+            account.username = username.filter(|username| !username.trim().is_empty());
+            account.phone_number = phone_number;
+            Ok(())
+        })
     }
 
     pub fn remove_account(&mut self, account_id: &str) -> Result<bool, AccountManagerError> {
@@ -189,35 +146,59 @@ impl AccountManager {
         else {
             return Ok(false);
         };
-        let previous_store = self.store.clone();
-        self.store.accounts.remove(index);
-        if self.store.active_account_id.as_deref() == Some(account_id) {
-            self.store.active_account_id = self
-                .store
-                .accounts
-                .first()
-                .map(|account| account.id.clone());
-        }
-        self.save_or_restore(previous_store)?;
-        Ok(true)
+        self.mutate_store(|store| {
+            store.accounts.remove(index);
+            if store.active_account_id.as_deref() == Some(account_id) {
+                store.active_account_id = store.accounts.first().map(|account| account.id.clone());
+            }
+            Ok(true)
+        })
     }
 
     pub fn directories(&self, account_id: &str) -> Result<(PathBuf, PathBuf), AccountManagerError> {
-        if !self
+        self.ensure_account_exists(account_id)?;
+        Ok((
+            self.data_directory.join(account_id),
+            self.cache_directory.join(account_id),
+        ))
+    }
+
+    pub fn update_avatar_path(
+        &mut self,
+        account_id: &str,
+        avatar_path: Option<String>,
+    ) -> Result<(), AccountManagerError> {
+        self.mutate_store(|store| {
+            let account = account_mut(store, account_id)?;
+            account.avatar_path = avatar_path.filter(|path| !path.trim().is_empty());
+            Ok(())
+        })
+    }
+
+    fn ensure_account_exists(&self, account_id: &str) -> Result<(), AccountManagerError> {
+        if self
             .store
             .accounts
             .iter()
             .any(|account| account.id == account_id)
         {
-            return Err(AccountManagerError(gettext_format(
-                "Account not found: {account_id}",
-                &[("account_id", account_id)],
-            )));
+            Ok(())
+        } else {
+            Err(account_not_found(account_id))
         }
-        Ok((
-            self.data_directory.join(account_id),
-            self.cache_directory.join(account_id),
-        ))
+    }
+
+    fn mutate_store<T, F>(&mut self, mutate: F) -> Result<T, AccountManagerError>
+    where
+        F: FnOnce(&mut AccountStore) -> Result<T, AccountManagerError>,
+    {
+        let previous_store = self.store.clone();
+        let result = mutate(&mut self.store)?;
+        if let Err(error) = self.save() {
+            self.store = previous_store;
+            return Err(error);
+        }
+        Ok(result)
     }
 
     fn save(&self) -> Result<(), AccountManagerError> {
@@ -244,40 +225,40 @@ impl AccountManager {
             ))
         })
     }
-
-    fn save_or_restore(&mut self, previous_store: AccountStore) -> Result<(), AccountManagerError> {
-        match self.save() {
-            Ok(()) => Ok(()),
-            Err(error) => {
-                self.store = previous_store;
-                Err(error)
-            }
-        }
-    }
-
-    pub fn update_avatar_path(
-        &mut self,
-        account_id: &str,
-        avatar_path: Option<String>,
-    ) -> Result<(), AccountManagerError> {
-        let previous_store = self.store.clone();
-        let account = self
-            .store
-            .accounts
-            .iter_mut()
-            .find(|account| account.id == account_id)
-            .ok_or_else(|| {
-                AccountManagerError(gettext_format(
-                    "Account not found: {account_id}",
-                    &[("account_id", account_id)],
-                ))
-            })?;
-        account.avatar_path = avatar_path.filter(|path| !path.trim().is_empty());
-        self.save_or_restore(previous_store)
-    }
 }
 
-fn max_account_directory_number(directory: &PathBuf) -> Result<u64, AccountManagerError> {
+fn account_not_found(account_id: &str) -> AccountManagerError {
+    AccountManagerError(gettext_format(
+        "Account not found: {account_id}",
+        &[("account_id", account_id)],
+    ))
+}
+
+fn account_mut<'a>(
+    store: &'a mut AccountStore,
+    account_id: &str,
+) -> Result<&'a mut AccountProfile, AccountManagerError> {
+    store
+        .accounts
+        .iter_mut()
+        .find(|account| account.id == account_id)
+        .ok_or_else(|| account_not_found(account_id))
+}
+
+fn next_account_number(
+    accounts: &[AccountProfile],
+    data_directory: &Path,
+) -> Result<u64, AccountManagerError> {
+    let max_in_store = accounts
+        .iter()
+        .filter_map(|account| account.id.strip_prefix("account_")?.parse::<u64>().ok())
+        .max()
+        .unwrap_or(0);
+    let max_on_disk = max_account_directory_number(data_directory)?;
+    Ok(max_in_store.max(max_on_disk).saturating_add(1))
+}
+
+fn max_account_directory_number(directory: &Path) -> Result<u64, AccountManagerError> {
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),

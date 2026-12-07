@@ -3,10 +3,38 @@ use std::rc::Rc;
 use gtk4::prelude::*;
 use serde_json::{json, Value};
 
+use crate::app::accounts::show_account;
 use crate::app::history::request_chat_history;
-use crate::app::notifications::notification_id;
+use crate::app::notifications::withdraw_chat_notification;
 use crate::app::state::ApplicationState;
 use crate::telegram::client::Client;
+
+pub(crate) fn open_chat_for_account(
+    state: &Rc<ApplicationState>,
+    account_id: &str,
+    chat_id: i64,
+) -> bool {
+    state.window.present();
+    if state.active_account_id.borrow().as_str() != account_id {
+        show_account(state, account_id);
+    }
+    withdraw_chat_notification(state.app.upcast_ref(), account_id, chat_id);
+
+    let selected = state.main_view.select_chat(chat_id);
+    if !selected {
+        return false;
+    }
+
+    let title = state
+        .sessions
+        .borrow()
+        .get(account_id)
+        .and_then(|session| session.chat_store.get(chat_id))
+        .map(|chat| chat.title.clone())
+        .unwrap_or_default();
+    handle_chat_selection(state, Some((chat_id, title)));
+    true
+}
 
 pub(crate) fn handle_chat_selection(
     state: &Rc<ApplicationState>,
@@ -22,10 +50,7 @@ pub(crate) fn handle_chat_selection(
     };
     let selected_chat_id = selection.as_ref().map(|(chat_id, _)| *chat_id);
     if let Some(chat_id) = selected_chat_id {
-        state.app.withdraw_notification(&notification_id(
-            state.active_account_id.borrow().as_str(),
-            chat_id,
-        ));
+        withdraw_chat_notification(state.app.upcast_ref(), &account_id, chat_id);
     }
     if selected_chat_id == previous_chat_id {
         return;
@@ -115,32 +140,28 @@ pub(crate) fn request_account_chat_list(client: &Client) {
     }
 }
 
+fn find_main_chat_order(positions: Option<&Value>) -> Option<&Value> {
+    positions?
+        .as_array()?
+        .iter()
+        .find(|position| {
+            position.pointer("/list/@type").and_then(Value::as_str) == Some("chatListMain")
+        })?
+        .get("order")
+}
+
 pub(crate) fn main_order_value(update: &Value) -> Option<&Value> {
     match update.get("@type").and_then(Value::as_str) {
-        Some("updateNewChat") | Some("chat") => update
-            .get("chat")
-            .unwrap_or(update)
-            .get("positions")?
-            .as_array()?
-            .iter()
-            .find(|position| {
-                position.pointer("/list/@type").and_then(Value::as_str) == Some("chatListMain")
-            })?
-            .get("order"),
+        Some("updateNewChat") | Some("chat") => {
+            find_main_chat_order(update.get("chat").unwrap_or(update).get("positions"))
+        }
         Some("updateChatPosition") => {
             let position = update.get("position")?;
             (position.pointer("/list/@type").and_then(Value::as_str) == Some("chatListMain"))
                 .then(|| position.get("order"))
                 .flatten()
         }
-        Some("updateChatLastMessage") => update
-            .get("positions")?
-            .as_array()?
-            .iter()
-            .find(|position| {
-                position.pointer("/list/@type").and_then(Value::as_str) == Some("chatListMain")
-            })?
-            .get("order"),
+        Some("updateChatLastMessage") => find_main_chat_order(update.get("positions")),
         _ => None,
     }
 }

@@ -21,18 +21,6 @@ pub(crate) struct IncomingNotificationData {
 pub(crate) fn notification_id(account_id: &str, chat_id: i64) -> String {
     format!("adwagram-chat:{account_id}:{chat_id}")
 }
-/* 
-pub(crate) fn notification_excerpt(text: &str) -> String {
-    let collapsed: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut chars = collapsed.chars();
-    let excerpt: String = chars.by_ref().take(120).collect();
-    if chars.next().is_some() {
-        format!("{excerpt}…")
-    } else {
-        excerpt
-    }
-}
-*/
 
 pub(crate) fn notification_excerpt(text: &str) -> String {
     let text = text.trim();

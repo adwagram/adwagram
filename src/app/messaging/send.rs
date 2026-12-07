@@ -4,10 +4,8 @@ use std::rc::Rc;
 use serde_json::{json, Value};
 
 use crate::app::chats::request_sender_users;
-use crate::app::media::{
-    cleanup_photo_paths_for_message_ids, remove_pending_photo_send, request_photo_downloads,
-    request_video_downloads,
-};
+use crate::app::helpers::{existing_local_path, is_active_account, refresh_open_chat_view};
+use crate::app::media::{cleanup_photo_paths_for_message_ids, remove_pending_photo_send};
 use crate::app::replies::request_missing_reply_messages;
 use crate::app::state::{ApplicationState, ReplyPreview};
 use crate::i18n::{gettext, gettext_format};
@@ -35,25 +33,16 @@ fn attach_reply_to_message_id(request: &mut Value, reply_to_message_id: Option<i
 }
 
 fn extract_send_error_message(update: &Value) -> String {
-    if let Some(msg) = update
-        .get("error_message")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        return msg.to_owned();
-    }
-
-    if let Some(msg) = update
-        .pointer("/error/message")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        return msg.to_owned();
-    }
-
-    gettext("Failed to send message")
+    [
+        update.get("error_message").and_then(Value::as_str),
+        update.pointer("/error/message").and_then(Value::as_str),
+    ]
+    .into_iter()
+    .flatten()
+    .map(str::trim)
+    .find(|s| !s.is_empty())
+    .map(str::to_owned)
+    .unwrap_or_else(|| gettext("Failed to send message"))
 }
 
 pub(crate) fn send_message(state: &Rc<ApplicationState>, submission: &ComposerSubmission) -> bool {
@@ -289,9 +278,7 @@ pub(crate) fn process_message_send_succeeded(
             .message_store
             .get(chat_id, old_id)
             .and_then(|existing| existing.photo.as_ref())
-            .and_then(|p| p.local_path.as_ref())
-            .filter(|p| !p.trim().is_empty() && Path::new(p).exists())
-            .cloned();
+            .and_then(|p| existing_local_path(p.local_path.as_deref()));
 
         let Some((mut message, requested_users)) = prepare_message(session, message) else {
             return;
@@ -307,39 +294,27 @@ pub(crate) fn process_message_send_succeeded(
                 .filter(|t| !t.trim().is_empty())
                 .or(preview.text);
         }
-        //let mut has_downloaded_photo = false;
         if let Some(photo) = message.photo.as_mut() {
-            if let Some(downloaded_path) = session.downloaded_photo_paths.get(&photo.file_id) {
-                if Path::new(downloaded_path).exists() {
-                    photo.local_path = Some(downloaded_path.clone());
-                    photo.is_downloading_completed = true;
-                    //has_downloaded_photo = true;
-                }
+            if let Some(downloaded_path) = session
+                .downloaded_photo_paths
+                .get(&photo.file_id)
+                .and_then(|p| existing_local_path(Some(p.as_str())))
+            {
+                photo.local_path = Some(downloaded_path);
+                photo.is_downloading_completed = true;
             }
-            let current_valid = photo
-                .local_path
-                .as_deref()
-                .filter(|p| !p.trim().is_empty())
-                .is_some_and(|p| Path::new(p).exists());
-            if !current_valid {
+            if existing_local_path(photo.local_path.as_deref()).is_none() {
                 if let Some(staged_path) = new_id
                     .and_then(|id| session.photo_paths_by_message_id.get(&id))
                     .or_else(|| session.photo_paths_by_message_id.get(&old_id))
+                    .and_then(|p| p.exists().then(|| p.to_str()).flatten())
+                    .and_then(|p| existing_local_path(Some(p)))
                 {
-                    if staged_path.exists() {
-                        if let Some(path_str) = staged_path.to_str().map(str::to_owned) {
-                            photo.local_path = Some(path_str);
-                            photo.is_downloading_completed = true;
-                        }
-                    }
+                    photo.local_path = Some(staged_path);
+                    photo.is_downloading_completed = true;
                 }
             }
-            let still_valid = photo
-                .local_path
-                .as_deref()
-                .filter(|p| !p.trim().is_empty())
-                .is_some_and(|p| Path::new(p).exists());
-            if !still_valid {
+            if existing_local_path(photo.local_path.as_deref()).is_none() {
                 if let Some(preserved_path) = previous_photo_path {
                     photo.local_path = Some(preserved_path);
                     photo.is_downloading_completed = true;
@@ -347,18 +322,13 @@ pub(crate) fn process_message_send_succeeded(
                     session.requested_photo_file_ids.remove(&photo.file_id);
                 }
             }
-            if let Some(valid_path) = photo
-                .local_path
-                .as_deref()
-                .map(str::trim)
-                .filter(|p| !p.is_empty() && Path::new(p).exists())
-            {
+            if let Some(valid_path) = existing_local_path(photo.local_path.as_deref()) {
+                photo.local_path = Some(valid_path.clone());
                 photo.is_downloading_completed = true;
-                //has_downloaded_photo = true;
                 if photo.file_id > 0 {
                     session
                         .downloaded_photo_paths
-                        .insert(photo.file_id, valid_path.to_owned());
+                        .insert(photo.file_id, valid_path.clone());
                 }
                 if let Some(new_id) = new_id {
                     session
@@ -368,26 +338,11 @@ pub(crate) fn process_message_send_succeeded(
             }
         }
         session.message_store.replace(chat_id, old_id, message);
-        (
-            requested_users,
-            session.message_store.ordered(),
-            //has_downloaded_photo,
-        )
+        (requested_users, session.message_store.ordered())
     };
-    //if has_downloaded_photo {
-    //    if let Some(new_id) = new_id {
-    //        if new_id != old_id {
-    //            cleanup_photo_paths_for_message_ids(state, account_id, &[old_id]);
-    //        }
-    //    }
-    //}
     request_sender_users(state, account_id, requested_user);
     request_missing_reply_messages(state, account_id, &messages);
-    if state.active_account_id.borrow().as_str() == account_id {
-        state.main_view.set_messages(chat_id, &messages);
-        request_photo_downloads(state, account_id, &messages);
-        request_video_downloads(state, account_id, &messages);
-    }
+    refresh_open_chat_view(state, account_id, chat_id, &messages);
 }
 
 pub(crate) fn process_message_send_failed(
@@ -430,13 +385,11 @@ pub(crate) fn process_message_send_failed(
         session.message_store.ordered()
     };
     let error_detail = extract_send_error_message(update);
-    if state.active_account_id.borrow().as_str() == account_id {
+    if is_active_account(state, account_id) {
         state.main_view.show_toast(&gettext_format(
             "Could not send message: {error}",
             &[("error", &error_detail)],
         ));
-        state.main_view.set_messages(chat_id, &messages);
-        request_photo_downloads(state, account_id, &messages);
-        request_video_downloads(state, account_id, &messages);
+        refresh_open_chat_view(state, account_id, chat_id, &messages);
     }
 }

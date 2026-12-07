@@ -3,7 +3,8 @@ use std::rc::Rc;
 use serde_json::Value;
 
 use crate::app::accounts::cancel_logout;
-use crate::app::chats::is_current_search_request;
+use crate::app::chats::{is_current_search_request, parse_search_request_generation};
+use crate::app::helpers::is_active_account;
 use crate::app::history::{parse_history_request, process_history_error};
 use crate::app::media::remove_photo_file;
 use crate::app::replies::parse_reply_target_request;
@@ -44,15 +45,13 @@ pub(super) fn process_tdlib_error(
         let mut sessions = state.sessions.borrow_mut();
         if let Some(session) = sessions.get_mut(account_id) {
             failed_photo_path = session.pending_photo_paths_by_extra.remove(request);
-            let search_generation = request
-                .strip_prefix("adwagram-search-local:")
-                .or_else(|| request.strip_prefix("adwagram-search-server:"))
-                .and_then(|generation| generation.parse::<u64>().ok());
-            if search_generation == Some(session.search_generation) {
-                if request.starts_with("adwagram-search-local:") {
-                    session.local_search_sent = false;
-                } else {
-                    session.server_search_sent = false;
+            if let Some((is_server, generation)) = parse_search_request_generation(request) {
+                if generation == session.search_generation {
+                    if is_server {
+                        session.server_search_sent = false;
+                    } else {
+                        session.local_search_sent = false;
+                    }
                 }
             }
             if let Some(chat_id) = request
@@ -78,7 +77,7 @@ pub(super) fn process_tdlib_error(
     }
 
     if let Some(file_id) = failed_download_file_id {
-        if state.active_account_id.borrow().as_str() == account_id {
+        if is_active_account(state, account_id) {
             state.main_view.mark_video_download_stopped(file_id);
         }
     }
@@ -110,14 +109,14 @@ pub(super) fn process_tdlib_error(
     let show_search_error = is_search_request
         && code != Some(404)
         && request.is_some_and(|request| is_current_search_request(state, account_id, request));
-    let is_active_account = state.active_account_id.borrow().as_str() == account_id;
+    let active_account = is_active_account(state, account_id);
     let is_visible_wizard = state.wizard_account_id.borrow().as_deref() == Some(account_id);
 
     if !(code == Some(404) && request == Some("adwagram-load-chats"))
         && !suppress_history_error
         && !is_reply_request
         && (!is_search_request || show_search_error)
-        && (is_active_account || is_visible_wizard)
+        && (active_account || is_visible_wizard)
     {
         let message = telegram_error_message(code, message);
         if !is_search_request && is_visible_wizard {

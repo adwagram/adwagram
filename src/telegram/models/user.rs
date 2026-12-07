@@ -1,5 +1,6 @@
-use std::path::Path;
 use serde_json::Value;
+
+use crate::telegram::helpers::{find_existing_file_by_pointers, non_empty_str};
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct UserProfile {
@@ -19,23 +20,17 @@ pub(crate) fn apply_user_profile(chat: &mut super::ChatItem, user: &UserProfile)
 }
 
 pub(crate) fn normalized_username(user: &Value) -> String {
-    user.pointer("/usernames/active_usernames")
-        .and_then(Value::as_array)
-        .and_then(|usernames| usernames.first())
-        .and_then(Value::as_str)
-        .filter(|username| !username.trim().is_empty())
-        .or_else(|| {
-            user.pointer("/usernames/editable_username")
-                .and_then(Value::as_str)
-                .filter(|username| !username.trim().is_empty())
-        })
-        .or_else(|| {
-            user.get("username")
-                .and_then(Value::as_str)
-                .filter(|username| !username.trim().is_empty())
-        })
-        .map(|username| username.trim().trim_start_matches('@').to_owned())
-        .unwrap_or_default()
+    [
+        user.pointer("/usernames/active_usernames")
+            .and_then(Value::as_array)
+            .and_then(|usernames| usernames.first()),
+        user.pointer("/usernames/editable_username"),
+        user.get("username"),
+    ]
+    .into_iter()
+    .find_map(non_empty_str)
+    .map(|username| username.trim_start_matches('@').to_owned())
+    .unwrap_or_default()
 }
 
 pub(crate) fn string_value(value: Option<&Value>) -> String {
@@ -43,16 +38,11 @@ pub(crate) fn string_value(value: Option<&Value>) -> String {
 }
 
 pub(crate) fn extract_avatar_path(user: &Value) -> Option<String> {
-    [
-        "/profile_photo/small/local/path",
-        "/profile_photo/big/local/path",
-    ]
-    .into_iter()
-    .find_map(|pointer| {
-        user.pointer(pointer)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|path| !path.is_empty() && Path::new(path).is_file())
-            .map(str::to_owned)
-    })
+    find_existing_file_by_pointers(
+        user,
+        &[
+            "/profile_photo/small/local/path",
+            "/profile_photo/big/local/path",
+        ],
+    )
 }

@@ -1,8 +1,7 @@
-use std::path::Path;
-
 use serde_json::Value;
 
 use crate::i18n::gettext;
+use crate::telegram::helpers::{find_existing_file_by_pointers, non_empty_string};
 
 use super::super::message::message_preview;
 
@@ -46,7 +45,7 @@ impl ChatItem {
 
         Some(Self {
             id,
-            title: nonempty_string(chat.get("title"), gettext("Untitled chat")),
+            title: non_empty_string(chat.get("title"), gettext("Untitled chat")),
             user_id: private_user_id(chat),
             first_name: String::new(),
             last_name: String::new(),
@@ -133,15 +132,7 @@ impl ChatItem {
 }
 
 pub(super) fn chat_avatar_path(chat: &Value) -> Option<String> {
-    ["/photo/small/local/path", "/photo/big/local/path"]
-        .into_iter()
-        .find_map(|pointer| {
-            chat.pointer(pointer)
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|path| !path.is_empty() && Path::new(path).is_file())
-                .map(str::to_owned)
-        })
+    find_existing_file_by_pointers(chat, &["/photo/small/local/path", "/photo/big/local/path"])
 }
 
 pub(super) fn private_user_id(chat: &Value) -> Option<i64> {
@@ -178,12 +169,4 @@ pub(super) fn count_value(value: Option<&Value>) -> i32 {
         .and_then(Value::as_i64)
         .unwrap_or_default()
         .clamp(0, i64::from(i32::MAX)) as i32
-}
-
-pub(super) fn nonempty_string(value: Option<&Value>, fallback: String) -> String {
-    value
-        .and_then(Value::as_str)
-        .filter(|value| !value.trim().is_empty())
-        .map(str::to_owned)
-        .unwrap_or(fallback)
 }

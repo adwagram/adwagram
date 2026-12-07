@@ -13,7 +13,11 @@ use crate::app::accounts::{
 };
 use crate::app::chats::{
     main_order_value, process_open_chat_response, process_search_chats_response,
-    refresh_search_results, request_account_chat_list, request_user_profile,
+    request_account_chat_list, request_user_profile,
+};
+use crate::app::helpers::{
+    existing_local_file, extract_photo_file_id_by_pointers, find_existing_local_file_by_pointers,
+    format_user_display_name, is_active_account, refresh_chats_and_search,
 };
 use crate::app::messaging::{
     chat_id_from_update, process_message_update, process_outbox_read_update,
@@ -22,6 +26,12 @@ use crate::app::state::{ApplicationState, ChatAvatarTarget, THUMBNAIL_DOWNLOAD_P
 use crate::i18n::{gettext, gettext_format};
 
 use self::errors::process_tdlib_error;
+
+const AVATAR_LOCAL_POINTERS: &[&str] = &["/small/local/path", "/big/local/path"];
+const AVATAR_ID_POINTERS: &[&str] = &["/small/id", "/big/id"];
+const PROFILE_PHOTO_LOCAL_POINTERS: &[&str] =
+    &["/profile_photo/small/local/path", "/profile_photo/big/local/path"];
+const PROFILE_PHOTO_ID_POINTERS: &[&str] = &["/profile_photo/small/id", "/profile_photo/big/id"];
 
 pub(crate) fn process_update(state: &Rc<ApplicationState>, account_id: &str, update: Value) {
     let update_type = update.get("@type").and_then(Value::as_str);
@@ -154,9 +164,8 @@ pub(crate) fn process_update(state: &Rc<ApplicationState>, account_id: &str, upd
         );
     }
     if let Some(chats) = updated_chats {
-        if state.active_account_id.borrow().as_str() == account_id {
-            state.main_view.set_chats(&chats);
-            refresh_search_results(state, account_id);
+        if is_active_account(state, account_id) {
+            refresh_chats_and_search(state, account_id, &chats);
             eprintln!(
                 "GTK sidebar updated ({account_id}): rendered {} chat rows",
                 chats.len()
@@ -211,12 +220,7 @@ pub(crate) fn process_update(state: &Rc<ApplicationState>, account_id: &str, upd
                     .pointer("/local/is_downloading_completed")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                let local_path = file
-                    .pointer("/local/path")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|path| !path.is_empty() && std::path::Path::new(path).is_file())
-                    .map(str::to_owned);
+                let local_path = existing_local_file(file.pointer("/local/path").and_then(Value::as_str));
 
                 if is_account_avatar {
                     if let Some(path) = local_path.as_deref() {
@@ -256,15 +260,14 @@ pub(crate) fn process_update(state: &Rc<ApplicationState>, account_id: &str, upd
                                     false
                                 }
                             };
-                            if applied && state.active_account_id.borrow().as_str() == account_id {
+                            if applied {
                                 let chats = state
                                     .sessions
                                     .borrow()
                                     .get(account_id)
                                     .map(|session| session.chat_store.ordered_chats())
                                     .unwrap_or_default();
-                                state.main_view.set_chats(&chats);
-                                refresh_search_results(state, account_id);
+                                refresh_chats_and_search(state, account_id, &chats);
                             }
                         }
                     }
@@ -355,7 +358,7 @@ pub(crate) fn process_update(state: &Rc<ApplicationState>, account_id: &str, upd
                 session.wizard_requested = false;
             }
             if state.wizard_account_id.borrow().as_deref() == Some(account_id) {
-                if state.active_account_id.borrow().as_str() != account_id {
+                if !is_active_account(state, account_id) {
                     state.main_view.clear_selection();
                 }
                 if let Err(error) = state.manager.borrow_mut().set_active(account_id) {
@@ -364,7 +367,7 @@ pub(crate) fn process_update(state: &Rc<ApplicationState>, account_id: &str, upd
                 *state.active_account_id.borrow_mut() = account_id.to_owned();
                 *state.wizard_account_id.borrow_mut() = None;
             }
-            if state.active_account_id.borrow().as_str() == account_id {
+            if is_active_account(state, account_id) {
                 let chats = state
                     .sessions
                     .borrow()
@@ -408,48 +411,20 @@ fn sync_current_account_user(
     account_id: &str,
     account_user: &Value,
 ) {
-    let display_name = [
-        account_user
-            .get("first_name")
-            .and_then(Value::as_str)
-            .unwrap_or_default(),
-        account_user
-            .get("last_name")
-            .and_then(Value::as_str)
-            .unwrap_or_default(),
-    ]
-    .into_iter()
-    .filter(|part| !part.is_empty())
-    .collect::<Vec<_>>()
-    .join(" ");
+    let display_name = format_user_display_name(account_user);
     let username = account_username(account_user);
     let phone_number = account_user
         .get("phone_number")
         .and_then(Value::as_str)
         .map(str::to_owned);
 
-    let local_avatar_path = [
-        "/profile_photo/small/local/path",
-        "/profile_photo/big/local/path",
-    ]
-    .into_iter()
-    .find_map(|pointer| {
-        account_user
-            .pointer(pointer)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|path| !path.is_empty() && std::path::Path::new(path).is_file())
-            .map(str::to_owned)
-    });
-
-    let avatar_file_id = account_user
-        .pointer("/profile_photo/small/id")
-        .and_then(Value::as_i64)
-        .or_else(|| account_user.pointer("/profile_photo/big/id").and_then(Value::as_i64));
+    let local_avatar_path =
+        find_existing_local_file_by_pointers(account_user, PROFILE_PHOTO_LOCAL_POINTERS);
+    let avatar_file_id = extract_photo_file_id_by_pointers(account_user, PROFILE_PHOTO_ID_POINTERS);
 
     if let Err(error) = state.manager.borrow_mut().update_identity(
         account_id,
-        (!display_name.is_empty()).then_some(display_name),
+        display_name,
         username,
         phone_number,
     ) {
@@ -505,24 +480,11 @@ fn maybe_request_chat_avatar_download(
         return;
     };
 
-    let has_local_file = ["/small/local/path", "/big/local/path"]
-        .into_iter()
-        .any(|pointer| {
-            photo
-                .pointer(pointer)
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .is_some_and(|path| !path.is_empty() && std::path::Path::new(path).is_file())
-        });
-    if has_local_file {
+    if find_existing_local_file_by_pointers(photo, AVATAR_LOCAL_POINTERS).is_some() {
         return;
     }
 
-    let file_id = photo
-        .pointer("/small/id")
-        .and_then(Value::as_i64)
-        .or_else(|| photo.pointer("/big/id").and_then(Value::as_i64));
-    let Some(file_id) = file_id else {
+    let Some(file_id) = extract_photo_file_id_by_pointers(photo, AVATAR_ID_POINTERS) else {
         return;
     };
 

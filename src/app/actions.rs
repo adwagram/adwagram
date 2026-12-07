@@ -6,8 +6,8 @@ use gtk4::prelude::*;
 use libadwaita::prelude::*;
 use libadwaita::{AboutDialog, Application, ApplicationWindow, StatusPage};
 
-use crate::app::accounts::{activate_account, add_account, disconnect_account, show_account};
-use crate::app::notifications::notification_id;
+use crate::app::accounts::{activate_account, add_account, disconnect_account};
+use crate::app::chats::open_chat_for_account;
 use crate::app::state::ApplicationState;
 use crate::i18n::gettext;
 use crate::ui;
@@ -109,14 +109,7 @@ pub(crate) fn register_actions(
         let Some(state) = state_slot.borrow().as_ref().cloned() else {
             return;
         };
-        state.window.present();
-        if state.active_account_id.borrow().as_str() != account_id {
-            show_account(&state, &account_id);
-        }
-        state
-            .app
-            .withdraw_notification(&notification_id(&account_id, chat_id));
-        if !state.main_view.select_chat(chat_id) {
+        if !open_chat_for_account(&state, &account_id, chat_id) {
             eprintln!("Could not open notification chat {chat_id} for account {account_id}");
         }
     });

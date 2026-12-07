@@ -76,7 +76,7 @@ pub(crate) fn load_avatar_texture(path: Option<&str>) -> Option<Texture> {
     }
     Texture::from_filename(file_path).ok()
 }
-
+/*
 pub(crate) fn user_avatar_local_path(user: &Value) -> Option<String> {
     [
         "/profile_photo/small/local/path",
@@ -97,3 +97,4 @@ pub(crate) fn user_avatar_file_id(user: &Value) -> Option<i64> {
         .and_then(Value::as_i64)
         .or_else(|| user.pointer("/profile_photo/big/id").and_then(Value::as_i64))
 }
+        */

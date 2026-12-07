@@ -3,7 +3,7 @@ use std::rc::Rc;
 use serde_json::{json, Value};
 
 use crate::app::chats::request_sender_users;
-use crate::app::media::{request_photo_downloads, request_video_downloads};
+use crate::app::helpers::{is_active_account, refresh_open_chat_view};
 use crate::app::messaging::prepare_message;
 use crate::app::state::ApplicationState;
 use crate::i18n::gettext;
@@ -121,7 +121,7 @@ pub(crate) fn process_reply_message_response(
         (updated_messages, requested_users)
     };
     request_sender_users(state, account_id, requested_users);
-    if state.active_account_id.borrow().as_str() == account_id {
+    if is_active_account(state, account_id) {
         for message in &updated_messages {
             state.main_view.update_message(message);
         }
@@ -179,10 +179,8 @@ pub(crate) fn process_reply_send_response(
     };
     request_sender_users(state, account_id, requested_users);
     request_missing_reply_messages(state, account_id, &messages);
-    if is_open_chat && state.active_account_id.borrow().as_str() == account_id {
-        state.main_view.set_messages(chat_id, &messages);
-        request_photo_downloads(state, account_id, &messages);
-        request_video_downloads(state, account_id, &messages);
+    if is_open_chat {
+        refresh_open_chat_view(state, account_id, chat_id, &messages);
     }
     eprintln!(
         "TDLib sent reply response applied ({account_id}): chat={chat_id}, message={message_id}"

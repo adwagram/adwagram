@@ -3,20 +3,27 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{json, Value};
 
 use crate::i18n::gettext;
+use crate::telegram::helpers::non_empty_string;
 
 use super::super::message::message_content_preview;
 use super::super::user::{
     apply_user_profile, extract_avatar_path, normalized_username, string_value, UserProfile,
 };
-use super::item::{
-    apply_position, count_value, integer_value, main_position, nonempty_string, ChatItem,
-};
+use super::item::{apply_position, count_value, integer_value, main_position, ChatItem};
 
 #[derive(Default)]
 pub struct ChatStore {
     chats: HashMap<i64, ChatItem>,
     users: HashMap<i64, UserProfile>,
     loaded_chat_ids: HashSet<i64>,
+}
+
+fn update_avatar_field(target: &mut Option<String>, local_path: &str) -> bool {
+    if target.as_deref() == Some(local_path) {
+        return false;
+    }
+    *target = Some(local_path.to_owned());
+    true
 }
 
 impl ChatStore {
@@ -64,10 +71,9 @@ impl ChatStore {
                     chat
                 };
                 let has_main_position = main_position(chat_value.get("positions")).is_some();
-                let Some(chat) = ChatItem::from_tdlib_chat(chat_value) else {
+                let Some(mut chat) = ChatItem::from_tdlib_chat(chat_value) else {
                     return false;
                 };
-                let mut chat = chat;
                 if let Some(user_id) = chat.user_id {
                     if let Some(user) = self.users.get(&user_id) {
                         apply_user_profile(&mut chat, user);
@@ -86,7 +92,7 @@ impl ChatStore {
                 let Some(chat) = self.chat_for_update(update) else {
                     return false;
                 };
-                chat.title = nonempty_string(update.get("title"), gettext("Untitled chat"));
+                chat.title = non_empty_string(update.get("title"), gettext("Untitled chat"));
             }
             Some("updateChatLastMessage") => {
                 let Some(chat) = self.chat_for_update(update) else {
@@ -174,29 +180,20 @@ impl ChatStore {
 
         if let Some(uid) = user_id {
             if let Some(profile) = self.users.get_mut(&uid) {
-                if profile.avatar_path.as_deref() != Some(local_path) {
-                    profile.avatar_path = Some(local_path.to_owned());
-                    updated = true;
-                }
+                updated |= update_avatar_field(&mut profile.avatar_path, local_path);
             }
             for chat in self
                 .chats
                 .values_mut()
                 .filter(|chat| chat.user_id == Some(uid))
             {
-                if chat.avatar_path.as_deref() != Some(local_path) {
-                    chat.avatar_path = Some(local_path.to_owned());
-                    updated = true;
-                }
+                updated |= update_avatar_field(&mut chat.avatar_path, local_path);
             }
         }
 
         if let Some(cid) = chat_id {
             if let Some(chat) = self.chats.get_mut(&cid) {
-                if chat.avatar_path.as_deref() != Some(local_path) {
-                    chat.avatar_path = Some(local_path.to_owned());
-                    updated = true;
-                }
+                updated |= update_avatar_field(&mut chat.avatar_path, local_path);
             }
         }
 
