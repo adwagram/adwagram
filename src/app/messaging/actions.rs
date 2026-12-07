@@ -145,6 +145,44 @@ pub(crate) fn handle_message_action(
                 cancel_video_download(state, &client, &account_id, video);
             }
         }
+        MessageAction::DownloadDocument => {
+            if let Some(doc) = message.document.as_ref().filter(|d| d.file_id > 0) {
+                if let Err(error) = client.send(json!({
+                    "@type": "downloadFile",
+                    "file_id": doc.file_id,
+                    "priority": 32,
+                    "offset": 0,
+                    "limit": 0,
+                    "synchronous": false
+                })) {
+                    eprintln!("Impossibile scaricare il documento: {error}");
+                }
+            }
+        }
+        MessageAction::DownloadMedia => {
+            if let Some(video) = active_downloadable_video(&message) {
+                start_video_download(state, &client, &account_id, video);
+            } else {
+                let file_id = message
+                    .document
+                    .as_ref()
+                    .map(|d| d.file_id)
+                    .or_else(|| message.photo.as_ref().map(|p| p.file_id))
+                    .unwrap_or(0);
+                if file_id > 0 {
+                    if let Err(error) = client.send(json!({
+                        "@type": "downloadFile",
+                        "file_id": file_id,
+                        "priority": 32,
+                        "offset": 0,
+                        "limit": 0,
+                        "synchronous": false
+                    })) {
+                        eprintln!("Impossibile scaricare il media: {error}");
+                    }
+                }
+            }
+        }
         MessageAction::Delete => {}
         MessageAction::Forward => {}
     }

@@ -79,6 +79,7 @@ pub(crate) struct ApplicationState {
     pub(crate) hide_notification_content: Rc<Cell<bool>>,
     pub(crate) message_action_layout: Rc<Cell<MessageActionMenuLayout>>,
     pub(crate) settings: SharedSettings,
+    pub(crate) sidebar_refresh_scheduled: Cell<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

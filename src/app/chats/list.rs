@@ -78,8 +78,10 @@ pub(crate) fn handle_chat_selection(
     };
 
     let Some((chat_id, _)) = selection else {
+        state.main_view.set_chat_loading(false);
         return;
     };
+    state.main_view.set_chat_loading(true);
     let Some(client) = client else {
         return;
     };
@@ -126,7 +128,7 @@ pub(crate) fn request_account_chat_list(client: &Client) {
         "@type": "getChats",
         "@extra": "adwagram-initial-chat-list",
         "chat_list": {"@type": "chatListMain"},
-        "limit": 50
+        "limit": 25
     })) {
         eprintln!("Impossibile leggere la lista iniziale delle chat: {error}");
     }
@@ -134,7 +136,7 @@ pub(crate) fn request_account_chat_list(client: &Client) {
         "@type": "loadChats",
         "@extra": "adwagram-load-chats",
         "chat_list": {"@type": "chatListMain"},
-        "limit": 50
+        "limit": 25
     })) {
         eprintln!("Impossibile caricare le chat di Telegram: {error}");
     }

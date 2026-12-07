@@ -1,18 +1,28 @@
+use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-
-use libadwaita::glib;
 
 use crate::i18n::{gettext, gettext_format};
 use crate::telegram::helpers::ensure_dir;
 
 use super::types::{AccountManager, AccountManagerError, AccountProfile, AccountStore};
 
+fn xdg_dir(env_key: &str, fallback_subpath: &str) -> PathBuf {
+    if let Some(path) = env::var_os(env_key).filter(|value| !value.is_empty()) {
+        return PathBuf::from(path);
+    }
+    let home = env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(env::temp_dir);
+    home.join(fallback_subpath)
+}
+
 impl AccountManager {
     pub fn open() -> Result<Self, AccountManagerError> {
         Self::open_at(
-            glib::user_data_dir().join("adwagram"),
-            glib::user_cache_dir().join("adwagram"),
+            xdg_dir("XDG_DATA_HOME", ".local/share").join("adwagram"),
+            xdg_dir("XDG_CACHE_HOME", ".cache").join("adwagram"),
         )
     }
 

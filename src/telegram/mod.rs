@@ -7,3 +7,6 @@ pub mod ffi;
 mod helpers;
 pub mod messages;
 pub mod models;
+
+#[cfg(test)]
+mod tests;

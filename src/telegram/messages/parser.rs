@@ -64,6 +64,7 @@ pub struct MessageItem {
     pub reply_to_chat_id: Option<i64>,
     pub reply_to_sender: Option<String>,
     pub reply_to_text: Option<String>,
+    pub forwarded_from: Option<String>,
     pub photo: Option<PhotoAttachment>,
     pub video: Option<VideoAttachment>,
     pub document: Option<DocumentAttachment>,
@@ -150,6 +151,19 @@ impl MessageItem {
             .cloned()
             .or_else(|| non_empty_trimmed_string(raw.pointer("/reply_to/origin/sender_name")));
 
+        let forwarded_from = raw.get("forward_info").and_then(|forward_info| {
+            forward_info
+                .pointer("/origin/sender_user_id")
+                .and_then(Value::as_i64)
+                .and_then(|uid| user_names.get(&uid))
+                .cloned()
+                .or_else(|| non_empty_trimmed_string(forward_info.pointer("/origin/sender_name")))
+                .or_else(|| {
+                    non_empty_trimmed_string(forward_info.pointer("/origin/author_signature"))
+                })
+                .or_else(|| Some(gettext("Forwarded message")))
+        });
+
         let content = raw.get("content")?;
         let mut item = Self {
             chat_id,
@@ -169,6 +183,7 @@ impl MessageItem {
             reply_to_chat_id,
             reply_to_sender,
             reply_to_text,
+            forwarded_from,
             photo: None,
             video: None,
             document: None,

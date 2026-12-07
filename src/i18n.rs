@@ -37,7 +37,7 @@ pub fn gettext_format(message: &str, values: &[(&str, &str)]) -> String {
     format_placeholders(&translated, values)
 }
 
-fn format_placeholders(template: &str, values: &[(&str, &str)]) -> String {
+pub(crate) fn format_placeholders(template: &str, values: &[(&str, &str)]) -> String {
     let mut formatted = String::with_capacity(template.len());
     let mut rest = template;
 
@@ -64,16 +64,3 @@ fn format_placeholders(template: &str, values: &[(&str, &str)]) -> String {
     formatted
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{format_placeholders, GETTEXT_PACKAGE};
-
-    #[test]
-    fn named_placeholders_are_substituted_without_requiring_format_literals() {
-        assert_eq!(
-            format_placeholders("Hello, {name}!", &[("name", "Ada")]),
-            "Hello, Ada!"
-        );
-        assert_eq!(GETTEXT_PACKAGE, "adwagram");
-    }
-}

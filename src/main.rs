@@ -3,6 +3,9 @@ pub mod i18n;
 mod telegram;
 mod ui;
 
+#[cfg(test)]
+mod tests;
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -131,6 +134,7 @@ fn main() -> glib::ExitCode {
             hide_notification_content,
             message_action_layout,
             settings,
+            sidebar_refresh_scheduled: Cell::new(false),
         });
         register_notification_hooks(&state);
 

@@ -41,7 +41,7 @@ pub fn prepare_photo(source_path: &Path, output_path: &Path) -> Result<PathBuf, 
             .map_err(|err| format!("{}: {err}", gettext("Cache directory error")))?;
     }
 
-    let _texture = gtk4::gdk::Texture::from_filename(source_path)
+    image::image_dimensions(source_path)
         .map_err(|err| format!("{}: {err}", gettext("Unsupported or invalid image")))?;
 
     let target_path = match source_path.extension().and_then(|e| e.to_str()) {

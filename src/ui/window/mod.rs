@@ -117,36 +117,36 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
         composer,
     };
 
-    let rows_for_selection = sidebar.chat_rows.clone();
     let selected_for_callback = sidebar.selected_chat_id.clone();
     let updating_for_callback = sidebar.updating_selection.clone();
     let conversation_for_selection = conversation.clone();
     let handler_for_selection = sidebar.chat_selected_handler.clone();
-    sidebar.chat_list.connect_row_selected(move |_, selected_row| {
-        if updating_for_callback.get() {
-            return;
-        }
-        let Some(selected_row) = selected_row else {
-            selected_for_callback.set(None);
-            conversation_for_selection.show_empty_state();
-            if let Some(handler) = handler_for_selection.borrow().as_ref() {
-                handler(None);
+    sidebar
+        .selection_model
+        .connect_selected_item_notify(move |selection_model| {
+            if updating_for_callback.get() {
+                return;
             }
-            return;
-        };
-        let selected_chat = rows_for_selection
-            .borrow()
-            .values()
-            .find(|chat_row| chat_row.widget.as_ptr() == selected_row.as_ptr())
-            .map(|chat_row| (chat_row.id, chat_row.title()));
-        if let Some((chat_id, title)) = selected_chat {
+            let Some(item) = selection_model
+                .selected_item()
+                .and_downcast::<gtk4::glib::BoxedAnyObject>()
+            else {
+                selected_for_callback.set(None);
+                conversation_for_selection.show_empty_state();
+                if let Some(handler) = handler_for_selection.borrow().as_ref() {
+                    handler(None);
+                }
+                return;
+            };
+            let (chat, _) = &*item.borrow::<(crate::telegram::models::ChatItem, bool)>();
+            let chat_id = chat.id;
+            let title = chat.title.clone();
             selected_for_callback.set(Some(chat_id));
             conversation_for_selection.show_chat(&title);
             if let Some(handler) = handler_for_selection.borrow().as_ref() {
                 handler(Some((chat_id, title)));
             }
-        }
-    });
+        });
 
     let message_action_handler = Rc::new(RefCell::new(None::<MessageActionHandler>));
     let action_handler_for_view = message_action_handler.clone();
@@ -190,14 +190,30 @@ pub fn build_main_view(send_on_enter: Rc<Cell<bool>>) -> MainView {
 
 impl MainView {
     pub fn select_chat(&self, chat_id: i64) -> bool {
-        if self.sidebar.chat_rows.borrow().get(&chat_id).is_none() {
-            self.clear_search();
-        }
-        let rows = self.sidebar.chat_rows.borrow();
-        let Some(row) = rows.get(&chat_id) else {
-            return false;
+        let find_position = || -> Option<u32> {
+            let model = self.sidebar.selection_model.model()?;
+            for index in 0..model.n_items() {
+                if let Some(item) = model.item(index).and_downcast::<gtk4::glib::BoxedAnyObject>() {
+                    let (chat, _) = &*item.borrow::<(crate::telegram::models::ChatItem, bool)>();
+                    if chat.id == chat_id {
+                        return Some(index);
+                    }
+                }
+            }
+            None
         };
-        self.sidebar.chat_list.select_row(Some(&row.widget));
+
+        let position = match find_position() {
+            Some(pos) => pos,
+            None => {
+                self.clear_search();
+                match find_position() {
+                    Some(pos) => pos,
+                    None => return false,
+                }
+            }
+        };
+        self.sidebar.selection_model.set_selected(position);
         self.conversation.split_view.set_show_content(true);
         true
     }
@@ -225,6 +241,10 @@ impl MainView {
         F: Fn(MessageAction, MessageItem) + 'static,
     {
         *self.message_action_handler.borrow_mut() = Some(Rc::new(handler));
+    }
+
+    pub fn set_chat_loading(&self, loading: bool) {
+        self.conversation.chat_view.set_loading(loading);
     }
 
     pub fn set_action_menu_layout(&self, layout: MessageActionMenuLayout) {
@@ -315,7 +335,9 @@ impl MainView {
 
     pub fn clear_selection(&self) {
         self.sidebar.updating_selection.set(true);
-        self.sidebar.chat_list.unselect_all();
+        self.sidebar
+            .selection_model
+            .set_selected(gtk4::INVALID_LIST_POSITION);
         self.sidebar.selected_chat_id.set(None);
         self.conversation.show_empty_state();
         self.sidebar.updating_selection.set(false);

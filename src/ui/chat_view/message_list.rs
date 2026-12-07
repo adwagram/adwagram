@@ -19,6 +19,7 @@ pub(super) struct MessageRow {
     pub(super) widget: ListBoxRow,
     pub(super) reply_container: GtkBox,
     pub(super) reply_sender: Label,
+    pub(super) forward_label: Label,
     pub(super) reply_text: Label,
     pub(super) text: Label,
     pub(super) photo_container: GtkBox,
@@ -102,6 +103,14 @@ pub(super) fn build_message_bubble(
         bubble.append(&sender);
     }
 
+    let forward_label = Label::new(None);
+    forward_label.set_xalign(0.0);
+    forward_label.add_css_class("caption");
+    forward_label.add_css_class("dim-label");
+    forward_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+    set_forward_label(&forward_label, message);
+    bubble.append(&forward_label);
+
     let reply_container = GtkBox::new(Orientation::Vertical, 2);
     reply_container.add_css_class("reply-reference");
     let reply_sender = Label::new(None);
@@ -135,7 +144,7 @@ pub(super) fn build_message_bubble(
         action_handler.clone(),
         &active_video_downloads,
     );
-    let document_widgets = build_document_widgets();
+    let document_widgets = build_document_widgets(&current_message, action_handler.clone());
     bubble.append(&photo_widgets.container);
     bubble.append(&video_widgets.container);
     bubble.append(&document_widgets.container);
@@ -145,6 +154,7 @@ pub(super) fn build_message_bubble(
         widget: row,
         reply_container,
         reply_sender,
+        forward_label,
         reply_text,
         text,
         photo_container: photo_widgets.container,
@@ -219,6 +229,27 @@ pub(super) fn build_message_bubble(
     row
 }
 
+pub(super) fn set_forward_label(label: &Label, message: &MessageItem) {
+    match message
+        .forwarded_from
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(sender) => {
+            label.set_text(&crate::i18n::gettext_format(
+                "Forwarded from {sender}",
+                &[("sender", sender)],
+            ));
+            label.set_visible(true);
+        }
+        None => {
+            label.set_text("");
+            label.set_visible(false);
+        }
+    }
+}
+
 pub(super) fn set_reply_reference(
     container: &GtkBox,
     sender: &Label,
@@ -287,17 +318,5 @@ pub(super) fn status_text(status: MessageStatus) -> String {
         MessageStatus::Sent => gettext("Sent"),
         MessageStatus::Read => gettext("Read"),
         MessageStatus::Failed => gettext("Failed"),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::is_emoji_only;
-
-    #[test]
-    fn recognizes_emoji_only_strings_but_not_emoji_surrounded_by_words() {
-        assert!(is_emoji_only("👨‍👩‍👧‍👦❤️‍🔥🫶"));
-        assert!(is_emoji_only("1️⃣"));
-        assert!(!is_emoji_only("hello 😀"));
     }
 }

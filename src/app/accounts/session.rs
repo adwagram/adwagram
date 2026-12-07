@@ -108,11 +108,17 @@ pub(crate) fn start_account(state: &Rc<ApplicationState>, account_id: String, sh
         let weak_state = Rc::downgrade(state);
         glib::MainContext::default().spawn_local(async move {
             eprintln!("TDLib GTK update consumer started ({account_id})");
+            let mut processed_in_batch = 0u32;
             while let Ok(update) = updates.recv().await {
                 let Some(state) = weak_state.upgrade() else {
                     break;
                 };
                 process_update(&state, &account_id, update);
+                processed_in_batch = processed_in_batch.wrapping_add(1);
+                if processed_in_batch >= 20 && !updates.is_empty() {
+                    processed_in_batch = 0;
+                    glib::timeout_future(std::time::Duration::ZERO).await;
+                }
             }
             eprintln!("TDLib GTK update consumer stopped ({account_id})");
         });

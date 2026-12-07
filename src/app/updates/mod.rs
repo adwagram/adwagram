@@ -115,7 +115,7 @@ pub(crate) fn process_update(state: &Rc<ApplicationState>, account_id: &str, upd
         .and_then(|extra| extra.strip_prefix("adwagram-chat-snapshot:"))
         .and_then(|order| order.parse::<i64>().ok());
     let updated_chat_id = chat_id_from_update(&update);
-    let (applied_update, visible_count, updated_chats, user_to_request) = {
+    let (applied_update, user_to_request) = {
         let mut sessions = state.sessions.borrow_mut();
         if let Some(session) = sessions.get_mut(account_id) {
             let applied_update = match initial_snapshot_order {
@@ -140,16 +140,9 @@ pub(crate) fn process_update(state: &Rc<ApplicationState>, account_id: &str, upd
                     && session.requested_user_ids.insert(user_id))
                 .then_some(user_id)
             });
-            let chats = session.chat_store.ordered_chats();
-            let visible_count = chats.len();
-            (
-                applied_update,
-                visible_count,
-                applied_update.then_some(chats),
-                user_to_request,
-            )
+            (applied_update, user_to_request)
         } else {
-            (false, 0, None, None)
+            (false, None)
         }
     };
     if let Some(user_id) = user_to_request {
@@ -160,17 +153,11 @@ pub(crate) fn process_update(state: &Rc<ApplicationState>, account_id: &str, upd
             .map(Value::to_string)
             .unwrap_or_else(|| "missing".to_owned());
         eprintln!(
-            "TDLib chat update ({account_id}): type={update_type:?}, applied={applied_update}, main_order={order}, snapshot_order={initial_snapshot_order:?}, visible={visible_count}"
+            "TDLib chat update ({account_id}): type={update_type:?}, applied={applied_update}, main_order={order}, snapshot_order={initial_snapshot_order:?}"
         );
     }
-    if let Some(chats) = updated_chats {
-        if is_active_account(state, account_id) {
-            refresh_chats_and_search(state, account_id, &chats);
-            eprintln!(
-                "GTK sidebar updated ({account_id}): rendered {} chat rows",
-                chats.len()
-            );
-        }
+    if applied_update && is_active_account(state, account_id) {
+        schedule_sidebar_refresh(state);
     }
     if update_type == Some("updateChatReadOutbox") {
         process_outbox_read_update(state, account_id, &update);
@@ -510,4 +497,34 @@ fn maybe_request_chat_avatar_download(
             eprintln!("Impossibile avviare il download dell'avatar chat: {error}");
         }
     }
+}
+
+fn schedule_sidebar_refresh(state: &Rc<ApplicationState>) {
+    if state.sidebar_refresh_scheduled.get() {
+        return;
+    }
+    state.sidebar_refresh_scheduled.set(true);
+    let weak_state = Rc::downgrade(state);
+    libadwaita::glib::timeout_add_local_once(
+        std::time::Duration::from_millis(50),
+        move || {
+            let Some(state) = weak_state.upgrade() else {
+                return;
+            };
+            state.sidebar_refresh_scheduled.set(false);
+            let active_id = state.active_account_id.borrow().clone();
+            let chats = state
+                .sessions
+                .borrow()
+                .get(&active_id)
+                .map(|session| session.chat_store.ordered_chats());
+            if let Some(chats) = chats {
+                refresh_chats_and_search(&state, &active_id, &chats);
+                eprintln!(
+                    "GTK sidebar updated ({active_id}): rendered {} chat rows",
+                    chats.len()
+                );
+            }
+        },
+    );
 }

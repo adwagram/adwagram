@@ -16,9 +16,12 @@ mod message_list;
 mod photo;
 mod video;
 
+#[cfg(test)]
+mod tests;
+
 use document::update_document_display;
 use message_list::{
-    build_message_bubble, is_emoji_only, set_message_text, set_reply_reference, status_text,
+    build_message_bubble, is_emoji_only, set_forward_label, set_message_text, set_reply_reference, status_text,
     MessageRow,
 };
 use photo::update_photo_display;
@@ -37,6 +40,8 @@ pub enum MessageAction {
     Delete,
     DownloadVideo,
     CancelVideoDownload,
+    DownloadDocument,
+    DownloadMedia,
     DeleteFor(bool),
     ForwardTo(i64),
 }
@@ -211,6 +216,25 @@ impl ChatView {
                 let msg = row.current_message.borrow().clone();
                 update_video_display(&row, &msg, &self.active_video_downloads);
             }
+        }
+    }
+
+    pub fn set_loading(&self, loading: bool) {
+        if loading {
+            let box_ = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
+            box_.set_halign(gtk4::Align::Center);
+            box_.set_valign(gtk4::Align::Center);
+            box_.set_vexpand(true);
+            let spinner = gtk4::Spinner::new();
+            spinner.set_spinning(true);
+            spinner.set_size_request(32, 32);
+            let label = gtk4::Label::new(Some(&crate::i18n::gettext("Loading messages…")));
+            label.add_css_class("dim-label");
+            box_.append(&spinner);
+            box_.append(&label);
+            self.message_list.set_placeholder(Some(&box_));
+        } else {
+            self.message_list.set_placeholder(None::<&gtk4::Widget>);
         }
     }
 
@@ -495,6 +519,7 @@ fn apply_row_update(
 ) {
     *row.current_message.borrow_mut() = message.clone();
     set_message_text(&row.text, message);
+    set_forward_label(&row.forward_label, message);
     set_reply_reference(
         &row.reply_container,
         &row.reply_sender,

@@ -1,18 +1,18 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gtk4::prelude::*;
 use gtk4::{
-    gio, glib, Box as GtkBox, Label, ListBox, MenuButton, Orientation, PolicyType, ScrolledWindow,
-    SearchEntry, SelectionMode, Spinner,
+    gio, glib, Box as GtkBox, Label, ListItem, ListView, MenuButton, Orientation, Overlay,
+    PolicyType, ScrolledWindow, SearchEntry, SignalListItemFactory, SingleSelection, Spinner,
 };
 use libadwaita::{HeaderBar, NavigationPage, ToolbarView, WindowTitle};
 
 use crate::i18n::gettext;
 use crate::telegram::models::ChatItem;
-use crate::ui::chat_row::{build_chat_row, install_css, ChatRow};
+use crate::ui::chat_row::{build_chat_row_widgets, install_css, ChatRowWidgets};
 use crate::ui::chat_view;
 
 use super::account_switcher::{build_account_switcher, AccountMenuItem, AccountSwitcher};
@@ -27,8 +27,8 @@ const SIDEBAR_REFRESH_DEBOUNCE_MS: u64 = 35;
 pub(super) struct Sidebar {
     pub(super) widget: NavigationPage,
     pub(super) account_switcher: AccountSwitcher,
-    pub(super) chat_list: ListBox,
-    pub(super) chat_rows: Rc<RefCell<HashMap<i64, ChatRow>>>,
+    pub(super) chat_list: ListView,
+    pub(super) selection_model: SingleSelection,
     pub(super) chats: Rc<RefCell<Vec<ChatItem>>>,
     pub(super) search_results: Rc<RefCell<Vec<ChatItem>>>,
     pub(super) search_query: Rc<RefCell<String>>,
@@ -64,8 +64,38 @@ pub(super) fn build_sidebar(chat_title: &WindowTitle) -> Sidebar {
         .build();
     sidebar_header.pack_end(&main_menu_button);
 
-    let chat_list = ListBox::new();
-    chat_list.set_selection_mode(SelectionMode::Single);
+    let list_store = gio::ListStore::new::<glib::BoxedAnyObject>();
+    let selection_model = SingleSelection::new(Some(list_store.clone()));
+    selection_model.set_autoselect(false);
+    selection_model.set_can_unselect(true);
+
+    let factory = SignalListItemFactory::new();
+    factory.connect_setup(|_, list_item| {
+        let Some(list_item) = list_item.downcast_ref::<ListItem>() else {
+            return;
+        };
+        let widgets = build_chat_row_widgets();
+        list_item.set_child(Some(&widgets.container));
+    });
+    factory.connect_bind(|_, list_item| {
+        let Some(list_item) = list_item.downcast_ref::<ListItem>() else {
+            return;
+        };
+        let Some(item) = list_item.item().and_downcast::<glib::BoxedAnyObject>() else {
+            return;
+        };
+        let Some(container) = list_item.child().and_downcast::<GtkBox>() else {
+            return;
+        };
+        let Some(widgets) = ChatRowWidgets::from_container(&container) else {
+            return;
+        };
+        let (chat, username_matches) = &*item.borrow::<(ChatItem, bool)>();
+        widgets.update(chat);
+        widgets.set_username_match(*username_matches);
+    });
+
+    let chat_list = ListView::new(Some(selection_model.clone()), Some(factory));
     chat_list.add_css_class("navigation-sidebar");
 
     let loading_spinner = Spinner::new();
@@ -81,13 +111,16 @@ pub(super) fn build_sidebar(chat_title: &WindowTitle) -> Sidebar {
     placeholder_box.set_vexpand(true);
     placeholder_box.append(&loading_spinner);
     placeholder_box.append(&no_chats_label);
-    chat_list.set_placeholder(Some(&placeholder_box));
-
     let sidebar_scroll = ScrolledWindow::builder()
         .hscrollbar_policy(PolicyType::Never)
         .vexpand(true)
         .child(&chat_list)
         .build();
+
+    let sidebar_overlay = Overlay::new();
+    sidebar_overlay.set_vexpand(true);
+    sidebar_overlay.set_child(Some(&sidebar_scroll));
+    sidebar_overlay.add_overlay(&placeholder_box);
 
     let account_toolbar = GtkBox::new(Orientation::Horizontal, 8);
     account_toolbar.set_margin_top(6);
@@ -111,7 +144,7 @@ pub(super) fn build_sidebar(chat_title: &WindowTitle) -> Sidebar {
     let sidebar_content = GtkBox::new(Orientation::Vertical, 0);
     sidebar_content.append(&account_toolbar);
     sidebar_content.append(&search_entry);
-    sidebar_content.append(&sidebar_scroll);
+    sidebar_content.append(&sidebar_overlay);
 
     let sidebar_toolbar = ToolbarView::new();
     sidebar_toolbar.add_top_bar(&sidebar_header);
@@ -126,7 +159,6 @@ pub(super) fn build_sidebar(chat_title: &WindowTitle) -> Sidebar {
     let search_results = Rc::new(RefCell::new(Vec::<ChatItem>::new()));
     let search_query = Rc::new(RefCell::new(String::new()));
     let local_result_count = Rc::new(Cell::new(0));
-    let rows = Rc::new(RefCell::new(HashMap::<i64, ChatRow>::new()));
     let loading = Rc::new(Cell::new(true));
     let refresh_scheduled = Rc::new(Cell::new(false));
     let selected_chat_id = Rc::new(Cell::new(None));
@@ -140,8 +172,8 @@ pub(super) fn build_sidebar(chat_title: &WindowTitle) -> Sidebar {
         let search_results = search_results.clone();
         let search_query = search_query.clone();
         let local_result_count = local_result_count.clone();
-        let rows = rows.clone();
-        let chat_list = chat_list.clone();
+        let list_store = list_store.clone();
+        let selection_model = selection_model.clone();
         let loading = loading.clone();
         let loading_spinner = loading_spinner.clone();
         let placeholder_box = placeholder_box.clone();
@@ -210,62 +242,29 @@ pub(super) fn build_sidebar(chat_title: &WindowTitle) -> Sidebar {
 
             updating_selection.set(true);
             let incoming_ids: HashSet<_> = visible_chats.iter().map(|chat| chat.id).collect();
-            let mut rows = rows.borrow_mut();
-            let removed_ids: Vec<_> = rows
-                .keys()
-                .filter(|chat_id| !incoming_ids.contains(chat_id))
-                .copied()
+            let items: Vec<glib::BoxedAnyObject> = visible_chats
+                .iter()
+                .map(|chat| {
+                    let username_matches = chat.username_matches_search(&query);
+                    glib::BoxedAnyObject::new((chat.clone(), username_matches))
+                })
                 .collect();
-            for chat_id in removed_ids {
-                if let Some(chat_row) = rows.remove(&chat_id) {
-                    chat_list.remove(&chat_row.widget);
-                }
-            }
+            list_store.splice(0, list_store.n_items(), &items);
 
-            for chat in &visible_chats {
-                if let Some(chat_row) = rows.get(&chat.id) {
-                    chat_row.update(chat);
-                } else {
-                    let chat_row = build_chat_row(chat);
-                    chat_list.append(&chat_row.widget);
-                    rows.insert(chat.id, chat_row);
-                }
-                if let Some(chat_row) = rows.get(&chat.id) {
-                    chat_row.set_username_match(chat.username_matches_search(&query));
-                }
-            }
-
-            for (index, chat) in visible_chats.iter().enumerate() {
-                let Some(chat_row) = rows.get(&chat.id) else {
-                    continue;
-                };
-                let needs_reorder = chat_list
-                    .row_at_index(index as i32)
-                    .is_none_or(|current| current.as_ptr() != chat_row.widget.as_ptr());
-                if needs_reorder {
-                    chat_list.remove(&chat_row.widget);
-                    chat_list.insert(&chat_row.widget, index as i32);
-                }
-            }
-
-            let selected_is_visible = selected_id.is_some_and(|id| incoming_ids.contains(&id));
             if let Some(selected_chat) = selected_chat {
                 selected_chat_id.set(Some(selected_chat.id));
                 chat_title.set_title(&selected_chat.title);
-                if selected_is_visible {
-                    if let Some(chat_row) = rows.get(&selected_chat.id) {
-                        chat_list.select_row(Some(&chat_row.widget));
-                    }
+                if let Some(pos) = visible_chats.iter().position(|c| c.id == selected_chat.id) {
+                    selection_model.set_selected(pos as u32);
                 } else {
-                    chat_list.unselect_all();
+                    selection_model.set_selected(gtk4::INVALID_LIST_POSITION);
                 }
             } else {
                 selected_chat_id.set(None);
-                chat_list.unselect_all();
+                selection_model.set_selected(gtk4::INVALID_LIST_POSITION);
                 chat_title.set_title(&gettext("Select a chat"));
             }
 
-            drop(rows);
             drop(source_results);
             drop(source_chats);
             updating_selection.set(false);
@@ -321,7 +320,7 @@ pub(super) fn build_sidebar(chat_title: &WindowTitle) -> Sidebar {
         widget: sidebar_page,
         account_switcher,
         chat_list,
-        chat_rows: rows,
+        selection_model,
         chats,
         search_results,
         search_query,

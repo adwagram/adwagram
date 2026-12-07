@@ -56,6 +56,19 @@ pub(super) fn build_message_action_menu(
         false,
         is_horizontal,
     );
+    if message.photo.is_some() || message.video.is_some() || message.document.is_some() {
+        append_action_button(
+            &items_box,
+            &popover,
+            &gettext("Download"),
+            "folder-download-symbolic",
+            MessageAction::DownloadMedia,
+            message,
+            action_handler,
+            false,
+            is_horizontal,
+        );
+    }
     if message.is_outgoing && message.is_text {
         append_action_button(
             &items_box,

@@ -224,6 +224,15 @@ impl MessageStore {
                     video.is_downloading_completed = completed;
                     touched = true;
                 }
+                if let Some(doc) = item.document.as_mut() {
+                    if doc.file_id == file_id {
+                        if let Some(path) = path.map(str::trim).filter(|p| !p.is_empty()) {
+                            doc.local_path = Some(path.to_owned());
+                        }
+                        doc.is_downloading_completed = completed;
+                        touched = true;
+                    }
+                }
                 if touched {
                     updated.push(item.clone());
                 }

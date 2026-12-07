@@ -1,4 +1,6 @@
 use std::cell::RefCell;
+
+use super::{MessageAction, MessageActionHandler};
 use std::path::Path;
 use std::rc::Rc;
 
@@ -74,28 +76,45 @@ fn file_icon_name(file_name: &str, mime_type: &str) -> &'static str {
     }
 }
 
-fn attach_open_click<W: IsA<gtk4::Widget>>(widget: &W, path_cell: &Rc<RefCell<Option<String>>>) {
+fn attach_open_click<W: IsA<gtk4::Widget>>(
+    widget: &W,
+    path_cell: &Rc<RefCell<Option<String>>>,
+    message_cell: &Rc<RefCell<MessageItem>>,
+    action_handler: &Option<MessageActionHandler>,
+) {
     widget.set_cursor_from_name(Some("pointer"));
     let gesture = gtk4::GestureClick::new();
     let path_for_click = path_cell.clone();
+    let message_for_click = message_cell.clone();
+    let handler_for_click = action_handler.clone();
     gesture.connect_released(move |gesture, _, _, _| {
         gesture.set_state(gtk4::EventSequenceState::Claimed);
-        let Some(file_path) = path_for_click.borrow().clone() else {
-            return;
-        };
-        let path_obj = Path::new(&file_path);
-        if !path_obj.exists() {
+        if let Some(file_path) = path_for_click.borrow().clone() {
+            let path_obj = Path::new(&file_path);
+            if !path_obj.exists() {
+                return;
+            }
+            let uri = gio::File::for_path(path_obj).uri();
+            if let Err(err) = gio::AppInfo::launch_default_for_uri(&uri, gio::AppLaunchContext::NONE)
+            {
+                eprintln!("Impossibile aprire il documento '{file_path}': {err}");
+            }
             return;
         }
-        let uri = gio::File::for_path(path_obj).uri();
-        if let Err(err) = gio::AppInfo::launch_default_for_uri(&uri, gio::AppLaunchContext::NONE) {
-            eprintln!("Impossibile aprire il documento '{file_path}': {err}");
+        if let Some(handler) = handler_for_click.as_ref() {
+            handler(
+                MessageAction::DownloadDocument,
+                message_for_click.borrow().clone(),
+            );
         }
     });
     widget.add_controller(gesture);
 }
 
-pub(super) fn build_document_widgets() -> DocumentWidgets {
+pub(super) fn build_document_widgets(
+    message_cell: &Rc<RefCell<MessageItem>>,
+    action_handler: Option<MessageActionHandler>,
+) -> DocumentWidgets {
     let container = GtkBox::new(Orientation::Horizontal, 10);
     container.add_css_class("document-attachment");
     container.set_visible(false);
@@ -116,7 +135,7 @@ pub(super) fn build_document_widgets() -> DocumentWidgets {
     preview.set_hexpand(false);
     preview.set_vexpand(false);
     preview.set_visible(false);
-    attach_open_click(&preview, &path_cell);
+    attach_open_click(&preview, &path_cell, message_cell, &action_handler);
 
     let badge = GtkBox::new(Orientation::Vertical, 2);
     badge.add_css_class("document-preview-badge");
@@ -126,16 +145,20 @@ pub(super) fn build_document_widgets() -> DocumentWidgets {
     badge.set_hexpand(false);
     badge.set_vexpand(false);
     badge.set_visible(false);
-    attach_open_click(&badge, &path_cell);
+    attach_open_click(&badge, &path_cell, message_cell, &action_handler);
 
     let badge_icon = Image::from_icon_name("text-x-generic-symbolic");
     badge_icon.set_pixel_size(22);
     badge_icon.set_halign(Align::Center);
+    badge_icon.set_valign(Align::End);
+    badge_icon.set_vexpand(true);
 
     let badge_label = Label::new(None);
     badge_label.add_css_class("caption");
     badge_label.add_css_class("heading");
     badge_label.set_halign(Align::Center);
+    badge_label.set_valign(Align::Start);
+    badge_label.set_vexpand(true);
     badge_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
     badge_label.set_max_width_chars(6);
 
